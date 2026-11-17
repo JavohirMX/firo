@@ -23,6 +23,7 @@ export interface MiroStyle {
   borderColor?: string;
   borderWidth?: number | string;
   borderStyle?: "normal" | "dotted" | "dashed";
+  borderOpacity?: number | string;
   color?: string;
   textAlign?: "left" | "center" | "right";
   textAlignVertical?: "top" | "middle" | "bottom";
@@ -112,6 +113,7 @@ export interface MiroItem {
   startItem?: { id: string };
   endItem?: { id: string };
   captions?: MiroCaption[];
+  connectorIds?: string[];
   resourceId?: string | number;
   /** SHA-256 of getFile() bytes from a companion SDK export. */
   mediaSha256?: string;

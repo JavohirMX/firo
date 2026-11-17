@@ -1221,5 +1221,29 @@ describe("Miro sticky note aesthetic and paper elevation", () => {
     });
     expect(layoutExplicit.text!.fontSize).toBe(20);
     expect(layoutExplicit.text!.autoFontSize).toBe(false);
+
+    // Large sticky notes (e.g. 1615x1850px "Challenges to resolve") scale font dynamically past 150px
+    const largeSticky = newStickyNoteElement({
+      type: "stickynote",
+      x: 0,
+      y: 0,
+      width: 1615,
+      height: 1850,
+      baseHeight: 1850,
+      backgroundColor: "#fff9b8",
+    });
+    const largeText = newTextElement({
+      x: 0,
+      y: 0,
+      text: "Challenges to resolve",
+      originalText: "Challenges to resolve",
+      containerId: largeSticky.id,
+      autoFontSize: true,
+    });
+    const layoutLarge = getStickyNoteLayout(largeSticky, largeText, {
+      originalText: "Challenges to resolve",
+      autoFontSize: true,
+    });
+    expect(layoutLarge.text!.fontSize).toBeGreaterThanOrEqual(150);
   });
 });

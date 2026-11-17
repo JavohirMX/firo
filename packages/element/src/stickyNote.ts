@@ -726,10 +726,11 @@ export const getStickyNoteLayout = (
   const userBaseFontSize = normalizeStickyNoteFontSize(
     opts.baseFontSize ?? textElement.baseFontSize ?? textElement.fontSize,
   );
-  // Miro-style auto font size: short text scales up to ~44-55px; longer text shrinks down to 12px
+  // Miro-style auto font size: scales smoothly with note height up to STICKY_NOTE_MAX_FONT_SIZE,
+  // stepping down to fit within maxWidth and maxHeight
   const autoMaxFontSize = Math.min(
-    56,
-    Math.max(36, Math.round(baseHeight * 0.22)),
+    STICKY_NOTE_MAX_FONT_SIZE,
+    Math.max(36, Math.round(baseHeight * 0.25)),
   );
   const baseFontSize = isAuto ? autoMaxFontSize : userBaseFontSize;
   const fontSizeMin = Math.min(STICKY_NOTE_MIN_FONT_SIZE, baseFontSize);

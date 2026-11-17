@@ -12,7 +12,12 @@
  * - Multi-strategy image resolution from Miro .rtb backup archives
  * - Stratified z-index layer ordering (outer frames, inner frames, shapes, images, stickies, text, connectors on top)
  */
-import { DEFAULT_FONT_FAMILY, FONT_FAMILY, getFontString } from "@firo/common";
+import {
+  DEFAULT_FONT_FAMILY,
+  FONT_FAMILY,
+  getFontString,
+  STICKY_NOTE_MAX_FONT_SIZE,
+} from "@firo/common";
 import { measureText, wrapText } from "@firo/element";
 import { hashBytes } from "@firo/doc";
 
@@ -73,50 +78,278 @@ export const mapMiroFontFamily = (
   }
 };
 
+/**
+ * Fast byte sequence search in a Uint8Array.
+ */
+export const indexOfBytes = (
+  haystack: Uint8Array,
+  needle: readonly number[],
+): number => {
+  const nLen = needle.length;
+  const limit = haystack.length - nLen;
+  for (let i = 0; i <= limit; i++) {
+    let match = true;
+    for (let j = 0; j < nLen; j++) {
+      if (haystack[i + j] !== needle[j]) {
+        match = false;
+        break;
+      }
+    }
+    if (match) {
+      return i;
+    }
+  }
+  return -1;
+};
+
+/**
+ * Sniffs image pixel dimensions and aspect ratio from binary headers
+ * without external dependencies. Supports PNG, JPEG, GIF, WebP, SVG, and HEIC (ispe box).
+ */
+export const sniffImageDimensions = (
+  bytes: Uint8Array,
+): { width: number; height: number; aspectRatio: number } | null => {
+  if (bytes.length < 16) {
+    return null;
+  }
+
+  // 1. PNG: 89 50 4E 47 0D 0A 1A 0A
+  if (
+    bytes[0] === 0x89 &&
+    bytes[1] === 0x50 &&
+    bytes[2] === 0x4e &&
+    bytes[3] === 0x47 &&
+    bytes.length >= 24
+  ) {
+    const width =
+      ((bytes[16] << 24) >>> 0) +
+      (bytes[17] << 16) +
+      (bytes[18] << 8) +
+      bytes[19];
+    const height =
+      ((bytes[20] << 24) >>> 0) +
+      (bytes[21] << 16) +
+      (bytes[22] << 8) +
+      bytes[23];
+    if (width > 0 && height > 0) {
+      return { width, height, aspectRatio: width / height };
+    }
+  }
+
+  // 2. GIF: GIF87a or GIF89a
+  if (
+    bytes[0] === 0x47 &&
+    bytes[1] === 0x49 &&
+    bytes[2] === 0x46 &&
+    bytes.length >= 10
+  ) {
+    const width = bytes[6] | (bytes[7] << 8);
+    const height = bytes[8] | (bytes[9] << 8);
+    if (width > 0 && height > 0) {
+      return { width, height, aspectRatio: width / height };
+    }
+  }
+
+  // 3. JPEG: FF D8
+  if (bytes[0] === 0xff && bytes[1] === 0xd8) {
+    let offset = 2;
+    while (offset < bytes.length - 9) {
+      if (bytes[offset] !== 0xff) {
+        offset++;
+        continue;
+      }
+      const marker = bytes[offset + 1];
+      if (
+        (marker >= 0xc0 && marker <= 0xc3) ||
+        (marker >= 0xc5 && marker <= 0xc7) ||
+        (marker >= 0xc9 && marker <= 0xcb) ||
+        (marker >= 0xcd && marker <= 0xcf)
+      ) {
+        const height = (bytes[offset + 5] << 8) | bytes[offset + 6];
+        const width = (bytes[offset + 7] << 8) | bytes[offset + 8];
+        if (width > 0 && height > 0) {
+          return { width, height, aspectRatio: width / height };
+        }
+      }
+      const length = (bytes[offset + 2] << 8) | bytes[offset + 3];
+      offset += 2 + length;
+    }
+  }
+
+  // 4. WebP: RIFF ... WEBP
+  if (
+    bytes[0] === 0x52 &&
+    bytes[1] === 0x49 &&
+    bytes[2] === 0x46 &&
+    bytes[3] === 0x46 &&
+    bytes.length >= 30 &&
+    bytes[8] === 0x57 &&
+    bytes[9] === 0x45 &&
+    bytes[10] === 0x42 &&
+    bytes[11] === 0x50
+  ) {
+    // VP8 lossy
+    if (
+      bytes[12] === 0x56 &&
+      bytes[13] === 0x50 &&
+      bytes[14] === 0x38 &&
+      bytes[15] === 0x20
+    ) {
+      const width = (bytes[26] | (bytes[27] << 8)) & 0x3fff;
+      const height = (bytes[28] | (bytes[29] << 8)) & 0x3fff;
+      if (width > 0 && height > 0) {
+        return { width, height, aspectRatio: width / height };
+      }
+    }
+    // VP8L lossless
+    if (
+      bytes[12] === 0x56 &&
+      bytes[13] === 0x50 &&
+      bytes[14] === 0x38 &&
+      bytes[15] === 0x4c &&
+      bytes.length >= 25
+    ) {
+      const b0 = bytes[21];
+      const b1 = bytes[22];
+      const b2 = bytes[23];
+      const b3 = bytes[24];
+      const width = 1 + (((b1 & 0x3f) << 8) | b0);
+      const height = 1 + (((b3 & 0x0f) << 10) | (b2 << 2) | ((b1 & 0xc0) >> 6));
+      if (width > 0 && height > 0) {
+        return { width, height, aspectRatio: width / height };
+      }
+    }
+    // VP8X extended
+    if (
+      bytes[12] === 0x56 &&
+      bytes[13] === 0x50 &&
+      bytes[14] === 0x38 &&
+      bytes[15] === 0x58 &&
+      bytes.length >= 30
+    ) {
+      const width = 1 + (bytes[24] | (bytes[25] << 8) | (bytes[26] << 16));
+      const height = 1 + (bytes[27] | (bytes[28] << 8) | (bytes[29] << 16));
+      if (width > 0 && height > 0) {
+        return { width, height, aspectRatio: width / height };
+      }
+    }
+  }
+
+  // 5. HEIC / AVIF: ISO BMFF with 'ispe' box
+  const ispeIndex = indexOfBytes(bytes, [0x69, 0x73, 0x70, 0x65]);
+  if (ispeIndex >= 0 && ispeIndex + 16 <= bytes.length) {
+    const width =
+      ((bytes[ispeIndex + 8] << 24) >>> 0) +
+      (bytes[ispeIndex + 9] << 16) +
+      (bytes[ispeIndex + 10] << 8) +
+      bytes[ispeIndex + 11];
+    const height =
+      ((bytes[ispeIndex + 12] << 24) >>> 0) +
+      (bytes[ispeIndex + 13] << 16) +
+      (bytes[ispeIndex + 14] << 8) +
+      bytes[ispeIndex + 15];
+    if (width > 0 && height > 0) {
+      return { width, height, aspectRatio: width / height };
+    }
+  }
+
+  // 6. SVG: check first 2KB for width/height or viewBox
+  const preview = new TextDecoder().decode(bytes.slice(0, 2048));
+  if (preview.includes("<svg")) {
+    const widthMatch = preview.match(/\bwidth=["']?(\d+(?:\.\d+)?)/i);
+    const heightMatch = preview.match(/\bheight=["']?(\d+(?:\.\d+)?)/i);
+    if (widthMatch && heightMatch) {
+      const width = parseFloat(widthMatch[1]);
+      const height = parseFloat(heightMatch[1]);
+      if (width > 0 && height > 0) {
+        return { width, height, aspectRatio: width / height };
+      }
+    }
+    const viewBoxMatch = preview.match(
+      /\bviewBox=["']?[^"'\d]*\d+(?:\.\d+)?\s+\d+(?:\.\d+)?\s+(\d+(?:\.\d+)?)\s+(\d+(?:\.\d+)?)/i,
+    );
+    if (viewBoxMatch) {
+      const width = parseFloat(viewBoxMatch[1]);
+      const height = parseFloat(viewBoxMatch[2]);
+      if (width > 0 && height > 0) {
+        return { width, height, aspectRatio: width / height };
+      }
+    }
+  }
+
+  return null;
+};
+
 const MIRO_COLOR_MAP: Readonly<Record<string, string>> = {
-  light_yellow: "#fff9b8",
-  yellow: "#fbf34c",
-  orange: "#ffc470",
+  light_yellow: "#fff9b1",
+  yellow: "#fef445",
+  orange: "#fac52d",
   light_green: "#d5f692",
   green: "#8fd14f",
   dark_green: "#0ca789",
-  cyan: "#a6e3e9",
-  blue: "#70b4ff",
-  dark_blue: "#2d9cdb",
-  violet: "#c5a3ff",
+  cyan: "#9bf0e9",
+  blue: "#2ea9ff",
+  dark_blue: "#1860ff",
+  violet: "#c5a5fe",
   magenta: "#ea7ae5",
-  pink: "#ffb2d8",
+  pink: "#ea94bb",
   // light_pink sampled from Miro's own sticky rendering (modal gradient range
   // #ffd2f2-#ffd8f4 on a real board, 2026-10-30); not an official spec hex.
   light_pink: "#ffd5f3",
-  red: "#f2647c",
-  gray: "#d0d0d0",
-  light_gray: "#f0f0f0",
-  black: "#333333",
+  red: "#f24726",
+  gray: "#e6e6e6",
+  light_gray: "#f5f6f8",
+  black: "#1a1a1a",
   white: "#ffffff",
   transparent: "transparent",
+};
+
+/**
+ * Converts a hex or named color to an RGBA string when a fractional opacity is provided.
+ */
+export const applyMiroOpacity = (
+  color: string,
+  opacity: number | string | undefined,
+): string => {
+  if (opacity == null || opacity === "" || color === "transparent") {
+    return color;
+  }
+  const op = Number(opacity);
+  if (!Number.isFinite(op) || op >= 1) {
+    return color;
+  }
+  const cleanHex = color.replace("#", "").trim();
+  if (cleanHex.length === 6) {
+    const r = parseInt(cleanHex.slice(0, 2), 16);
+    const g = parseInt(cleanHex.slice(2, 4), 16);
+    const b = parseInt(cleanHex.slice(4, 6), 16);
+    return `rgba(${r}, ${g}, ${b}, ${Math.max(0, Math.min(1, op))})`;
+  }
+  return color;
 };
 
 /** Normalize a Miro color string (name or hex) to a CSS hex/string. */
 export const normalizeMiroColor = (
   color: string | undefined,
   defaultColor = "transparent",
+  opacity?: number | string,
 ): string => {
-  if (!color) {
-    return defaultColor;
+  let resolved = defaultColor;
+  if (color) {
+    const lower = color.toLowerCase().trim();
+    if (lower in MIRO_COLOR_MAP) {
+      resolved = MIRO_COLOR_MAP[lower];
+    } else if (
+      lower.startsWith("#") &&
+      lower.length === 9 &&
+      lower.endsWith("00")
+    ) {
+      resolved = "transparent";
+    } else if (lower.startsWith("#") || lower.startsWith("rgb")) {
+      resolved = lower;
+    }
   }
-  const lower = color.toLowerCase().trim();
-  if (lower in MIRO_COLOR_MAP) {
-    return MIRO_COLOR_MAP[lower];
-  }
-  // Fully transparent hex (e.g. #00000000 or #ffffff00)
-  if (lower.startsWith("#") && lower.length === 9 && lower.endsWith("00")) {
-    return "transparent";
-  }
-  if (lower.startsWith("#") || lower.startsWith("rgb")) {
-    return lower;
-  }
-  return defaultColor;
+  return applyMiroOpacity(resolved, opacity);
 };
 
 /** Return white text for dark backgrounds, dark text for light backgrounds. */
@@ -329,6 +562,75 @@ export const getMiroExtendedShapePoints = (
         [w * 0.4, boxH],
         [0, boxH],
         [0, 0],
+      ];
+    }
+    case "flowchartinputoutput":
+    case "flowchartdata": {
+      const skew = w * 0.2;
+      return [
+        [skew, 0],
+        [w, 0],
+        [w - skew, h],
+        [0, h],
+        [skew, 0],
+      ];
+    }
+    case "flowchartpreparation": {
+      const inset = Math.min(w * 0.2, h * 0.5);
+      return [
+        [inset, 0],
+        [w - inset, 0],
+        [w, h * 0.5],
+        [w - inset, h],
+        [inset, h],
+        [0, h * 0.5],
+        [inset, 0],
+      ];
+    }
+    case "flowchartdocument": {
+      const wave = h * 0.15;
+      return [
+        [0, 0],
+        [w, 0],
+        [w, h - wave],
+        [w * 0.5, h],
+        [0, h - wave],
+        [0, 0],
+      ];
+    }
+    case "flowchartdelay": {
+      const curve = Math.min(w * 0.3, h * 0.5);
+      return [
+        [0, 0],
+        [w - curve, 0],
+        [w, h * 0.5],
+        [w - curve, h],
+        [0, h],
+        [0, 0],
+      ];
+    }
+    case "flowchartdisplay": {
+      const pt = Math.min(w * 0.25, h * 0.5);
+      return [
+        [pt, 0],
+        [w - pt, 0],
+        [w, h * 0.5],
+        [w - pt, h],
+        [0, h * 0.5],
+        [pt, 0],
+      ];
+    }
+    case "cloud": {
+      return [
+        [w * 0.2, h * 0.2],
+        [w * 0.5, 0],
+        [w * 0.8, h * 0.2],
+        [w, h * 0.5],
+        [w * 0.8, h * 0.8],
+        [w * 0.5, h],
+        [w * 0.2, h * 0.8],
+        [0, h * 0.5],
+        [w * 0.2, h * 0.2],
       ];
     }
     default:
@@ -700,6 +1002,16 @@ export const convertMiroItemsToFiro = async (
 
   const mediaByHash = new Map<string, { bytes: Uint8Array; ext: string }>();
 
+  interface MediaMetadata {
+    entry: { bytes: Uint8Array; ext: string };
+    rawFilename: string;
+    cleanFilename: string;
+    resourceIdNum: number;
+    resourceIdStr: string;
+    dimensions: { width: number; height: number; aspectRatio: number } | null;
+  }
+  const mediaMetadataList: MediaMetadata[] = [];
+
   if (options.mediaFiles) {
     for (const [rawFilename, bytes] of options.mediaFiles) {
       const cleanFilename = rawFilename.replace(/^.*[\\/]/, "").toLowerCase();
@@ -784,7 +1096,24 @@ export const convertMiroItemsToFiro = async (
 
       mediaByFilename.set(cleanFilename, mediaEntry);
       mediaByFilename.set(rawFilename.toLowerCase(), mediaEntry);
+
+      const digitMatchesAll = cleanFilename.match(/\d{5,25}/g);
+      const resourceIdStr = digitMatchesAll ? digitMatchesAll[0] : "";
+      const resourceIdNum = digitMatchesAll
+        ? parseInt(digitMatchesAll[0].slice(-14), 10)
+        : 0;
+      const dimensions = sniffImageDimensions(bytes);
+      mediaMetadataList.push({
+        entry: mediaEntry,
+        rawFilename,
+        cleanFilename,
+        resourceIdNum,
+        resourceIdStr,
+        dimensions,
+      });
     }
+
+    mediaMetadataList.sort((a, b) => a.resourceIdNum - b.resourceIdNum);
   }
 
   // Also map resource names and ids from resources.json
@@ -806,6 +1135,195 @@ export const convertMiroItemsToFiro = async (
         if (media && !mediaByResourceId.has(resId)) {
           mediaByResourceId.set(resId, media);
         }
+      }
+    }
+  }
+
+  // --------------------------------------------------------------------------
+  // Smart Heuristic Correlation for Image & Document items
+  // When Miro Web SDK exports widget IDs without resource IDs or SHA hashes,
+  // correlate image/document items with RTB archive media files by aspect ratio
+  // and chronological sequence order.
+  // --------------------------------------------------------------------------
+  const correlatedMediaByItemId = new Map<
+    string,
+    { bytes: Uint8Array; ext: string }
+  >();
+
+  if (mediaMetadataList.length > 0) {
+    const mediaItems = items
+      .filter((it) => it.type === "image" || it.type === "document")
+      .map((it, originalIdx) => {
+        const itId = String(it.id || `miro_${originalIdx}`);
+        const digitMatch = itId.match(/\d{5,25}/);
+        const idNum = digitMatch
+          ? parseInt(digitMatch[0].slice(-14), 10)
+          : originalIdx;
+        const b = itemBoundsMap.get(itId) ?? { width: 150, height: 150 };
+        const ar = b.height > 0 ? b.width / b.height : 1;
+        return {
+          item: it,
+          id: itId,
+          idNum,
+          originalIdx,
+          width: b.width,
+          height: b.height,
+          aspectRatio: ar,
+        };
+      });
+    mediaItems.sort((a, b) => a.idNum - b.idNum);
+
+    const usedMediaEntries = new Set<{ bytes: Uint8Array; ext: string }>();
+    const mediaByGeometryKey = new Map<
+      string,
+      { bytes: Uint8Array; ext: string }
+    >();
+
+    // Pass A: Direct matches
+    for (const mItem of mediaItems) {
+      const it = mItem.item;
+      const itId = mItem.id;
+      const mediaHash =
+        typeof it.mediaSha256 === "string"
+          ? it.mediaSha256.toLowerCase().trim()
+          : "";
+      if (mediaHash) {
+        if (mediaByHash.has(mediaHash)) {
+          const directMatch = mediaByHash.get(mediaHash)!;
+          correlatedMediaByItemId.set(itId, directMatch);
+          usedMediaEntries.add(directMatch);
+          const geoKey = `${mItem.width.toFixed(1)}x${mItem.height.toFixed(1)}`;
+          mediaByGeometryKey.set(geoKey, directMatch);
+        }
+        // Crucial: explicit SHA-256 hash was provided.
+        // If it did not match, do NOT fall back to filenames or guesses for this item!
+        continue;
+      }
+
+      let directMatch: { bytes: Uint8Array; ext: string } | undefined;
+      const explicitResId = String(it.resourceId ?? it.data?.resourceId ?? "");
+      if (explicitResId && mediaByResourceId.has(explicitResId)) {
+        directMatch = mediaByResourceId.get(explicitResId);
+      }
+      const url = String(
+        it.url ??
+          it.data?.url ??
+          it.data?.imageUrl ??
+          it.data?.previewUrl ??
+          "",
+      );
+      if (!directMatch && url) {
+        const resMatch =
+          url.match(/\/resources\/([a-zA-Z0-9_-]+)/) ||
+          url.match(/\/(\d{15,22})/);
+        if (resMatch && mediaByResourceId.has(resMatch[1])) {
+          directMatch = mediaByResourceId.get(resMatch[1]);
+        }
+        if (!directMatch) {
+          const urlFileName = url
+            .split("/")
+            .pop()
+            ?.split("?")[0]
+            ?.toLowerCase();
+          if (urlFileName && mediaByFilename.has(urlFileName)) {
+            directMatch = mediaByFilename.get(urlFileName);
+          }
+        }
+      }
+      const title = String(
+        it.title ?? it.data?.title ?? it.data?.name ?? it.name ?? "",
+      )
+        .toLowerCase()
+        .trim();
+      if (!directMatch && title) {
+        if (resourceIdByName.has(title)) {
+          const resId = resourceIdByName.get(title);
+          if (resId && mediaByResourceId.has(resId)) {
+            directMatch = mediaByResourceId.get(resId);
+          }
+        } else if (mediaByFilename.has(title)) {
+          directMatch = mediaByFilename.get(title);
+        }
+      }
+      if (!directMatch && mediaByResourceId.has(itId)) {
+        directMatch = mediaByResourceId.get(itId);
+      }
+
+      if (directMatch) {
+        correlatedMediaByItemId.set(itId, directMatch);
+        usedMediaEntries.add(directMatch);
+        const geoKey = `${mItem.width.toFixed(1)}x${mItem.height.toFixed(1)}`;
+        mediaByGeometryKey.set(geoKey, directMatch);
+      }
+    }
+
+    // Pass B: Aspect Ratio + Chronological Percentile Matching
+    for (let idx = 0; idx < mediaItems.length; idx++) {
+      const mItem = mediaItems[idx];
+      if (correlatedMediaByItemId.has(mItem.id)) {
+        continue;
+      }
+      // If item had explicit mediaSha256, skip it (it was handled in Pass A)
+      if (
+        typeof mItem.item.mediaSha256 === "string" &&
+        mItem.item.mediaSha256.trim()
+      ) {
+        continue;
+      }
+      const geoKey = `${mItem.width.toFixed(1)}x${mItem.height.toFixed(1)}`;
+      if (mediaByGeometryKey.has(geoKey)) {
+        correlatedMediaByItemId.set(mItem.id, mediaByGeometryKey.get(geoKey)!);
+        continue;
+      }
+
+      const itemPercentile =
+        mediaItems.length > 1 ? idx / (mediaItems.length - 1) : 0;
+      const targetAr = mItem.aspectRatio;
+
+      let candidates = mediaMetadataList.filter((m) => {
+        if (!m.dimensions) {
+          return false;
+        }
+        const diff = Math.abs(m.dimensions.aspectRatio - targetAr) / targetAr;
+        return diff < 0.015;
+      });
+
+      if (candidates.length === 0) {
+        candidates = mediaMetadataList.filter((m) => {
+          if (!m.dimensions) {
+            return false;
+          }
+          const diff = Math.abs(m.dimensions.aspectRatio - targetAr) / targetAr;
+          return diff < 0.12;
+        });
+      }
+
+      if (candidates.length === 1) {
+        const chosen = candidates[0].entry;
+        correlatedMediaByItemId.set(mItem.id, chosen);
+        usedMediaEntries.add(chosen);
+        mediaByGeometryKey.set(geoKey, chosen);
+      } else if (candidates.length > 1) {
+        const unused = candidates.filter((c) => !usedMediaEntries.has(c.entry));
+        const pool = unused.length > 0 ? unused : candidates;
+        let best = pool[0];
+        let bestDist = Infinity;
+        for (const cand of pool) {
+          const candIdx = mediaMetadataList.indexOf(cand);
+          const candPercentile =
+            mediaMetadataList.length > 1
+              ? candIdx / (mediaMetadataList.length - 1)
+              : 0;
+          const dist = Math.abs(candPercentile - itemPercentile);
+          if (dist < bestDist) {
+            bestDist = dist;
+            best = cand;
+          }
+        }
+        const chosen = best.entry;
+        correlatedMediaByItemId.set(mItem.id, chosen);
+        usedMediaEntries.add(chosen);
+        mediaByGeometryKey.set(geoKey, chosen);
       }
     }
   }
@@ -912,17 +1430,22 @@ export const convertMiroItemsToFiro = async (
         // Preserve an explicit Miro size; presets are only defaults.
         const rawFontSize = Number(item.style?.fontSize ?? item.fontSize);
         let fontSize: number;
+        let isAuto = false;
         if (Number.isFinite(rawFontSize) && rawFontSize > 0) {
           fontSize = rawFontSize;
         } else {
-          fontSize =
-            text.length > 200
-              ? 16
-              : text.length > 80
-              ? 20
-              : text.length > 25
-              ? 28
-              : 36;
+          isAuto = true;
+          // Smooth area-proportional initial font estimator matching Miro's dynamic typography
+          const area = bounds.width * bounds.height;
+          const densityRatio = area / Math.max(1, text.length * 1.2);
+          const maxAllowed = Math.min(
+            STICKY_NOTE_MAX_FONT_SIZE,
+            Math.max(36, Math.round(bounds.height * 0.25)),
+          );
+          fontSize = Math.max(
+            12,
+            Math.min(maxAllowed, Math.round(Math.sqrt(densityRatio))),
+          );
         }
 
         elements.push({
@@ -939,7 +1462,100 @@ export const convertMiroItemsToFiro = async (
           backgroundColor: bg,
           strokeColor: textColor,
           isContainer: false,
+          customData: {
+            ...((item.customData as object) || {}),
+            autoFontSize: isAuto,
+          },
         });
+        break;
+      }
+
+      case "stencil": {
+        itemCounts.shapes++;
+        itemCounts.total++;
+        const shapeType = String(
+          item.data?.shape ?? item.shape ?? "rectangle",
+        ).toLowerCase();
+        let firoType: "rectangle" | "ellipse" | "diamond" = "rectangle";
+        let roundness: { type: number } | null = null;
+        if (
+          shapeType === "decision" ||
+          shapeType === "diamond" ||
+          shapeType === "flow_chart_decision"
+        ) {
+          firoType = "diamond";
+        } else if (
+          shapeType === "terminal" ||
+          shapeType === "start" ||
+          shapeType === "end" ||
+          shapeType === "flow_chart_terminator" ||
+          shapeType === "round_rectangle"
+        ) {
+          firoType = "rectangle";
+          roundness = { type: 3 };
+        }
+
+        const bg = normalizeMiroColor(
+          item.style?.fillColor,
+          "#ffffff",
+          item.style?.fillOpacity,
+        );
+        const stroke = normalizeMiroColor(
+          item.style?.borderColor,
+          "#1e1e1e",
+          item.style?.borderOpacity,
+        );
+        const rawContent = item.data?.content ?? item.content;
+        const contentText = miroHtmlToPlainText(rawContent);
+        const richText = miroHtmlToProseMirror(rawContent);
+
+        const boundElements: { id: string; type: "text" }[] = [];
+        const textId = `${id}_text`;
+        if (contentText) {
+          boundElements.push({ id: textId, type: "text" });
+        }
+
+        elements.push({
+          ...baseFields,
+          ...bounds,
+          id,
+          type: firoType,
+          backgroundColor: bg,
+          strokeColor: stroke,
+          roundness,
+          boundElements,
+        });
+
+        if (contentText) {
+          const textColor = item.style?.color
+            ? normalizeMiroColor(item.style.color, "#1e1e1e")
+            : getContrastingTextColor(bg);
+          const rawFontSize = Number(item.style?.fontSize ?? item.fontSize);
+          const fontSize =
+            Number.isFinite(rawFontSize) && rawFontSize > 0 ? rawFontSize : 14;
+
+          elements.push({
+            ...baseFields,
+            id: textId,
+            x: bounds.x,
+            y: bounds.y,
+            width: bounds.width,
+            height: bounds.height,
+            angle: bounds.angle,
+            type: "text",
+            text: contentText,
+            richText,
+            fontSize,
+            fontFamily: DEFAULT_FONT_FAMILY,
+            textAlign: (item.style?.textAlign as any) ?? "center",
+            verticalAlign: "middle",
+            backgroundColor: "transparent",
+            strokeColor: textColor,
+            containerId: id,
+            autoResize: true,
+            lineHeight: 1.25,
+          });
+        }
         break;
       }
 
@@ -1014,11 +1630,20 @@ export const convertMiroItemsToFiro = async (
 
           if (shapeType === "circle" || shapeType === "oval") {
             firoType = "ellipse";
-          } else if (shapeType === "rhombus" || shapeType === "diamond") {
+          } else if (
+            shapeType === "rhombus" ||
+            shapeType === "diamond" ||
+            shapeType === "flow_chart_decision" ||
+            shapeType === "flowchartdecision" ||
+            shapeType === "decision"
+          ) {
             firoType = "diamond";
           } else if (
             shapeType === "round_rectangle" ||
-            shapeType === "rounded_rectangle"
+            shapeType === "rounded_rectangle" ||
+            shapeType === "flow_chart_terminator" ||
+            shapeType === "flowchartterminator" ||
+            shapeType === "terminator"
           ) {
             firoType = "rectangle";
             roundness = { type: 3 }; // ADAPTIVE_RADIUS
@@ -1130,6 +1755,41 @@ export const convertMiroItemsToFiro = async (
           verticalAlign: item.style?.textAlignVertical ?? "top",
           strokeColor: color,
           backgroundColor: "transparent",
+          autoResize: true,
+          lineHeight: 1.25,
+        });
+        break;
+      }
+
+      case "table_text": {
+        itemCounts.total++;
+        const rawContent = item.data?.content ?? item.content;
+        const plainText = miroHtmlToPlainText(rawContent);
+        if (!plainText) {
+          break;
+        }
+        const richText = miroHtmlToProseMirror(rawContent);
+        const textColor = item.style?.color
+          ? normalizeMiroColor(item.style.color, "#1e1e1e")
+          : "#1e1e1e";
+        const rawFontSize = Number(item.style?.fontSize ?? item.fontSize);
+        const fontSize =
+          Number.isFinite(rawFontSize) && rawFontSize > 0 ? rawFontSize : 14;
+
+        elements.push({
+          ...baseFields,
+          ...bounds,
+          id,
+          type: "text",
+          text: plainText,
+          richText,
+          fontSize,
+          fontFamily: DEFAULT_FONT_FAMILY,
+          textAlign: (item.style?.textAlign as any) ?? "left",
+          verticalAlign: (item.style?.textAlignVertical as any) ?? "middle",
+          backgroundColor: "transparent",
+          strokeColor: textColor,
+          containerId: item.parentId ?? null,
           autoResize: true,
           lineHeight: 1.25,
         });
@@ -1924,6 +2584,11 @@ export const convertMiroItemsToFiro = async (
           }
         }
 
+        // 6. Check smart heuristic correlation (aspect ratio + chronological sequence)
+        if (!matchedMedia && correlatedMediaByItemId.has(id)) {
+          matchedMedia = correlatedMediaByItemId.get(id);
+        }
+
         // Archive order is not an identity link. Keep unresolved media in its
         // original position without inserting a different image as a guess.
         if (!matchedMedia) {
@@ -2165,25 +2830,26 @@ export const convertMiroItemsToFiro = async (
       case "embed": {
         itemCounts.embeds++;
         itemCounts.total++;
-        /*
-         * A Miro embed carries a live-preview URL. Firo renders live embeds
-         * only for its whitelisted embeddable domains, and board embeds are
-         * usually arbitrary sites, so the faithful conversion is a rectangle
-         * that keeps the geometry, carries the URL as its link, and shows the
-         * URL's host as its label - with a warning, so nothing is silently
-         * dropped or silently approximated.
-         */
         const embedUrl = String(item.url ?? item.data?.url ?? "");
         let embedHost = "";
+        let embedTitle = String(item.title ?? item.data?.title ?? "").trim();
         try {
-          embedHost = new URL(embedUrl).hostname.replace(/^www\./, "");
+          const parsed = new URL(embedUrl);
+          embedHost = parsed.hostname.replace(/^www\./, "");
+          if (!embedTitle && parsed.hash) {
+            const frag = parsed.hash.replace(/^#/, "");
+            if (frag) {
+              embedTitle = decodeURIComponent(frag).replace(/[_-]+/g, " ");
+            }
+          }
         } catch {
           embedHost = embedUrl;
         }
+        const displayText = embedTitle || embedHost;
 
         const embedTextId = `${id}_text`;
         const embedBound: { id: string; type: "text" }[] = [];
-        if (embedHost) {
+        if (displayText) {
           embedBound.push({ id: embedTextId, type: "text" });
         }
 
@@ -2191,15 +2857,15 @@ export const convertMiroItemsToFiro = async (
           ...baseFields,
           ...bounds,
           type: "rectangle",
-          backgroundColor: "transparent",
-          strokeColor: "#868e96",
-          strokeStyle: "dashed",
+          backgroundColor: "#ffffff",
+          strokeColor: "#d0d7de",
+          strokeStyle: "solid",
           roundness: { type: 3 },
           boundElements: embedBound,
           link: embedUrl || null,
         });
 
-        if (embedHost) {
+        if (displayText) {
           elements.push({
             ...baseFields,
             id: embedTextId,
@@ -2209,14 +2875,14 @@ export const convertMiroItemsToFiro = async (
             height: bounds.height,
             angle: bounds.angle,
             type: "text",
-            text: embedHost,
-            richText: miroHtmlToProseMirror(embedHost),
+            text: displayText,
+            richText: miroHtmlToProseMirror(displayText),
             fontSize: 14,
             fontFamily: DEFAULT_FONT_FAMILY,
             textAlign: "center",
             verticalAlign: "middle",
             backgroundColor: "transparent",
-            strokeColor: "#868e96",
+            strokeColor: "#24292f",
             containerId: id,
             autoResize: true,
             lineHeight: 1.25,
@@ -2224,8 +2890,28 @@ export const convertMiroItemsToFiro = async (
         }
 
         warnings.push(
-          `Miro embed converted to a linked placeholder rectangle (live embed rendering is limited to whitelisted domains) (id: ${id})`,
+          `Converted embed "${id}" (${embedUrl}) to linked placeholder rectangle.`,
         );
+        break;
+      }
+
+      case "unsupported": {
+        // If an unsupported item has valid dimensions (e.g. Kanban boards, document cards),
+        // render it as a solid white application card matching Miro's visual presentation.
+        if (bounds.width > 0 && bounds.height > 0) {
+          itemCounts.total++;
+          elements.push({
+            ...baseFields,
+            ...bounds,
+            type: "rectangle",
+            backgroundColor: "#ffffff",
+            strokeColor: "#e0e0e0",
+            strokeWidth: 1,
+            strokeStyle: "solid",
+            roundness: { type: 3 },
+            boundElements: [],
+          });
+        }
         break;
       }
 

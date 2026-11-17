@@ -12,6 +12,7 @@ import {
   miroHtmlToPlainText,
   miroHtmlToProseMirror,
   normalizeMiroColor,
+  sniffImageDimensions,
 } from "../miro";
 
 import type { MiroItem } from "../miro";
@@ -141,11 +142,16 @@ describe("Miro conversion", () => {
   });
 
   describe("color mapping", () => {
-    it("maps Miro color names to hex codes", () => {
-      expect(normalizeMiroColor("yellow")).toBe("#fbf34c");
-      expect(normalizeMiroColor("cyan")).toBe("#a6e3e9");
+    it("maps Miro color names to hex codes and supports opacity", () => {
+      expect(normalizeMiroColor("yellow")).toBe("#fef445");
+      expect(normalizeMiroColor("cyan")).toBe("#9bf0e9");
+      expect(normalizeMiroColor("blue")).toBe("#2ea9ff");
+      expect(normalizeMiroColor("dark_blue")).toBe("#1860ff");
       expect(normalizeMiroColor("#123456")).toBe("#123456");
       expect(normalizeMiroColor(undefined, "transparent")).toBe("transparent");
+      expect(normalizeMiroColor("#1a1a1a", "#1e1e1e", 0.1)).toBe(
+        "rgba(26, 26, 26, 0.1)",
+      );
     });
   });
 
@@ -175,8 +181,9 @@ describe("Miro conversion", () => {
       // Top-left: x = 200 - 100/2 = 150, y = 200 - 100/2 = 150
       expect(note.x).toBe(150);
       expect(note.y).toBe(150);
-      expect(note.backgroundColor).toBe("#fbf34c");
+      expect(note.backgroundColor).toBe("#fef445");
       expect(note.textAlign).toBe("center");
+      expect((note.customData as any)?.autoFontSize).toBe(true);
     });
 
     it("preserves Miro group membership, including nested groups", async () => {
@@ -323,7 +330,7 @@ describe("Miro conversion", () => {
 
       expect(board.elements.length).toBe(2);
       expect(board.elements[0].type).toBe("ellipse");
-      expect(board.elements[0].backgroundColor).toBe("#a6e3e9");
+      expect(board.elements[0].backgroundColor).toBe("#9bf0e9");
 
       expect(board.elements[1].type).toBe("rectangle");
       expect(board.elements[1].roundness).toEqual({ type: 3 });
@@ -1609,6 +1616,285 @@ describe("Miro conversion", () => {
       expect((proseMirror as any).content[0].content[0].text).toContain(
         "1. First step",
       );
+    });
+
+    it("converts stencils into diagram nodes and keeps connectors bound", async () => {
+      const miroItems: MiroItem[] = [
+        {
+          id: "stencil-decision",
+          type: "stencil",
+          x: 100,
+          y: 100,
+          width: 168,
+          height: 168,
+          shape: "decision",
+          content: "<p>Is valid?</p>",
+        },
+        {
+          id: "stencil-process",
+          type: "stencil",
+          x: 400,
+          y: 100,
+          width: 180,
+          height: 120,
+          content: "<p>Process payment</p>",
+        },
+        {
+          id: "conn-stencil",
+          type: "connector",
+          start: { item: "stencil-decision" },
+          end: { item: "stencil-process" },
+          captions: [{ content: "Yes" }],
+        },
+      ];
+
+      const { board, warnings } = await convertMiroItemsToFiro(miroItems);
+      expect(warnings).toEqual([]);
+
+      const decisionEl = board.elements.find(
+        (e) => e.id === "stencil-decision",
+      );
+      expect(decisionEl).toBeDefined();
+      expect(decisionEl?.type).toBe("diamond");
+
+      const processEl = board.elements.find((e) => e.id === "stencil-process");
+      expect(processEl).toBeDefined();
+      expect(processEl?.type).toBe("rectangle");
+
+      const arrow = board.elements.find((e) => e.id === "conn-stencil");
+      expect(arrow).toBeDefined();
+      expect((arrow as any).bindings).toHaveLength(2);
+      expect((arrow as any).bindings[0].elementId).toBe("stencil-decision");
+      expect((arrow as any).bindings[1].elementId).toBe("stencil-process");
+    });
+
+    it("maps flowchart shapes to correct geometries without mixing them up", async () => {
+      const miroItems: MiroItem[] = [
+        {
+          id: "fc-decision",
+          type: "shape",
+          shape: "flow_chart_decision",
+          geometry: { width: 150, height: 150 },
+        },
+        {
+          id: "fc-io",
+          type: "shape",
+          shape: "flow_chart_input_output",
+          geometry: { width: 160, height: 100 },
+        },
+        {
+          id: "fc-terminator",
+          type: "shape",
+          shape: "flow_chart_terminator",
+          geometry: { width: 140, height: 70 },
+        },
+        {
+          id: "fc-prep",
+          type: "shape",
+          shape: "flow_chart_preparation",
+          geometry: { width: 160, height: 90 },
+        },
+      ];
+
+      const { board } = await convertMiroItemsToFiro(miroItems);
+
+      const decision = board.elements.find((e) => e.id === "fc-decision");
+      expect(decision?.type).toBe("diamond");
+
+      const terminator = board.elements.find((e) => e.id === "fc-terminator");
+      expect(terminator?.type).toBe("rectangle");
+      expect(terminator?.roundness).toEqual({ type: 3 });
+
+      const ioPolygon = board.elements.find((e) => e.id === "fc-io_polygon");
+      expect(ioPolygon).toBeDefined();
+      expect(ioPolygon?.type).toBe("line");
+
+      const prepPolygon = board.elements.find(
+        (e) => e.id === "fc-prep_polygon",
+      );
+      expect(prepPolygon).toBeDefined();
+      expect(prepPolygon?.type).toBe("line");
+    });
+
+    it("converts unsupported layout columns and table text without dropping them", async () => {
+      const miroItems: MiroItem[] = [
+        {
+          id: "col-1",
+          type: "unsupported",
+          x: 500,
+          y: 200,
+          width: 790,
+          height: 16000,
+        },
+        {
+          id: "tt-1",
+          type: "table_text",
+          parentId: "tbl-1",
+          x: 100,
+          y: 100,
+          width: 200,
+          height: 50,
+          content: "<p>Column Header</p>",
+        },
+      ];
+
+      const { board } = await convertMiroItemsToFiro(miroItems);
+      const col = board.elements.find((e) => e.id === "col-1");
+      expect(col).toBeDefined();
+      expect(col?.type).toBe("rectangle");
+      expect(col?.backgroundColor).toBe("#ffffff");
+      expect(col?.strokeStyle).toBe("solid");
+
+      const text = board.elements.find((e) => e.id === "tt-1");
+      expect(text).toBeDefined();
+      expect(text?.type).toBe("text");
+      expect(text?.text).toBe("Column Header");
+    });
+
+    it("sniffs dimensions from PNG, GIF, JPEG, and HEIC headers", () => {
+      // PNG 800x600: bytes 16-23 are big-endian width and height
+      const fakePng = new Uint8Array(32);
+      fakePng.set([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a], 0);
+      fakePng[18] = 0x03;
+      fakePng[19] = 0x20; // 800
+      fakePng[22] = 0x02;
+      fakePng[23] = 0x58; // 600
+      const pngDims = sniffImageDimensions(fakePng);
+      expect(pngDims).toEqual({
+        width: 800,
+        height: 600,
+        aspectRatio: 800 / 600,
+      });
+
+      // GIF 320x240: bytes 6-9 are little-endian width and height
+      const fakeGif = new Uint8Array(16);
+      fakeGif.set([0x47, 0x49, 0x46, 0x38, 0x39, 0x61], 0);
+      fakeGif[6] = 0x40;
+      fakeGif[7] = 0x01; // 320
+      fakeGif[8] = 0xf0;
+      fakeGif[9] = 0x00; // 240
+      const gifDims = sniffImageDimensions(fakeGif);
+      expect(gifDims).toEqual({
+        width: 320,
+        height: 240,
+        aspectRatio: 320 / 240,
+      });
+
+      // JPEG 1920x1080 SOF0
+      const fakeJpg = new Uint8Array([
+        0xff, 0xd8, 0xff, 0xc0, 0x00, 0x11, 0x08, 0x04, 0x38, 0x07, 0x80, 0x03,
+        0x01, 0x22, 0x00, 0x02, 0x11, 0x01, 0x03, 0x11, 0x01,
+      ]);
+      const jpgDims = sniffImageDimensions(fakeJpg);
+      expect(jpgDims).toEqual({
+        width: 1920,
+        height: 1080,
+        aspectRatio: 1920 / 1080,
+      });
+
+      // HEIC with ispe box: 640x896
+      const fakeHeic = new Uint8Array(48);
+      fakeHeic.set([0x66, 0x74, 0x79, 0x70], 4); // ftyp
+      const ispeOffset = 16;
+      fakeHeic.set([0x69, 0x73, 0x70, 0x65], ispeOffset); // ispe
+      fakeHeic[ispeOffset + 10] = 0x02;
+      fakeHeic[ispeOffset + 11] = 0x80; // width 640
+      fakeHeic[ispeOffset + 14] = 0x03;
+      fakeHeic[ispeOffset + 15] = 0x80; // height 896
+      const heicDims = sniffImageDimensions(fakeHeic);
+      expect(heicDims).toEqual({
+        width: 640,
+        height: 896,
+        aspectRatio: 640 / 896,
+      });
+    });
+
+    it("matches media from RTB archives by aspect ratio and sequence when item IDs are widget IDs", async () => {
+      // Create 2 fake PNG images with different aspect ratios
+      const landscapePng = new Uint8Array(32);
+      landscapePng.set([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a], 0);
+      landscapePng[18] = 0x04;
+      landscapePng[19] = 0x00; // 1024
+      landscapePng[22] = 0x02;
+      landscapePng[23] = 0x00; // 512 -> AR 2.0
+
+      const portraitPng = new Uint8Array(32);
+      portraitPng.set([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a], 0);
+      portraitPng[18] = 0x02;
+      portraitPng[19] = 0x00; // 512
+      portraitPng[22] = 0x04;
+      portraitPng[23] = 0x00; // 1024 -> AR 0.5
+
+      const mediaFiles = new Map<string, Uint8Array>([
+        ["3458764510000000001.png", landscapePng],
+        ["3458764510000000002.png", portraitPng],
+      ]);
+
+      // Miro items exported from miro.board.get() have widget IDs and empty url
+      const miroItems: MiroItem[] = [
+        {
+          id: "3458764690000000001",
+          type: "image",
+          x: 100,
+          y: 100,
+          width: 400,
+          height: 200, // AR 2.0
+          url: "",
+        },
+        {
+          id: "3458764690000000002",
+          type: "image",
+          x: 600,
+          y: 100,
+          width: 200,
+          height: 400, // AR 0.5
+          url: "",
+        },
+      ];
+
+      const { board, assetsToPut } = await convertMiroItemsToFiro(miroItems, {
+        mediaFiles,
+      });
+
+      expect(board.elements.length).toBe(2);
+      const img1 = board.elements.find((e) => e.id === "3458764690000000001");
+      const img2 = board.elements.find((e) => e.id === "3458764690000000002");
+
+      expect(img1?.status).toBe("saved");
+      expect(img1?.fileId).toBeDefined();
+
+      expect(img2?.status).toBe("saved");
+      expect(img2?.fileId).toBeDefined();
+
+      expect(assetsToPut.size).toBe(2);
+      expect(assetsToPut.has(img1!.fileId as string)).toBe(true);
+      expect(assetsToPut.has(img2!.fileId as string)).toBe(true);
+    });
+
+    it("converts embed cards with title from URL fragment and white card styling", async () => {
+      const miroItems: MiroItem[] = [
+        {
+          id: "embed-1",
+          type: "embed",
+          x: 200,
+          y: 300,
+          width: 300,
+          height: 200,
+          url: "https://www.icloud.com/pages/0123abc#C26-Final_Challenge-Health-Pediatric_ECG-1",
+        },
+      ];
+
+      const { board } = await convertMiroItemsToFiro(miroItems);
+      const card = board.elements.find((e) => e.id === "embed-1");
+      const text = board.elements.find((e) => e.id === "embed-1_text");
+
+      expect(card?.type).toBe("rectangle");
+      expect(card?.backgroundColor).toBe("#ffffff");
+      expect(card?.strokeStyle).toBe("solid");
+      expect(card?.strokeColor).toBe("#d0d7de");
+
+      expect(text?.type).toBe("text");
+      expect(text?.text).toBe("C26 Final Challenge Health Pediatric ECG 1");
     });
   });
 });
