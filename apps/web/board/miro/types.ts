@@ -39,6 +39,24 @@ export interface MiroStyle {
   [key: string]: unknown;
 }
 
+export interface MiroTableCell {
+  row?: number;
+  column?: number;
+  content?: string;
+  style?: MiroStyle;
+  [key: string]: unknown;
+}
+
+export interface MiroTableRow {
+  height?: number;
+  [key: string]: unknown;
+}
+
+export interface MiroTableColumn {
+  width?: number;
+  [key: string]: unknown;
+}
+
 export interface MiroItemData {
   content?: string;
   title?: string;
@@ -46,6 +64,16 @@ export interface MiroItemData {
   shape?: string;
   url?: string;
   format?: string;
+  language?: string;
+  code?: string;
+  rows?: number | MiroTableRow[];
+  columns?: number | MiroTableColumn[];
+  cells?: MiroTableCell[];
+  status?: string;
+  dueDate?: string;
+  assignee?: { name?: string; avatarUrl?: string };
+  points?: [number, number][];
+  lines?: [number, number][][];
   [key: string]: unknown;
 }
 
@@ -87,6 +115,16 @@ export interface MiroItem {
   resourceId?: string | number;
   /** SHA-256 of getFile() bytes from a companion SDK export. */
   mediaSha256?: string;
+  language?: string;
+  code?: string;
+  rows?: number | MiroTableRow[];
+  columns?: number | MiroTableColumn[];
+  cells?: MiroTableCell[];
+  points?: [number, number][];
+  lines?: [number, number][][];
+  status?: string;
+  dueDate?: string;
+  assignee?: { name?: string; avatarUrl?: string };
   [key: string]: unknown;
 }
 

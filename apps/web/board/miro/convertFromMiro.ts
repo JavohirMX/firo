@@ -27,6 +27,7 @@ import type {
   MiroConnectorEndpoint,
   MiroItem,
   MiroResourceMeta,
+  MiroTableCell,
 } from "./types";
 
 /**
@@ -49,6 +50,24 @@ export const mapMiroFontFamily = (
     case "fredokaone":
     case "fredoka":
       return FONT_FAMILY["Fredoka One"];
+    case "cascadia":
+    case "monospace":
+    case "code":
+    case "courier":
+    case "consolas":
+    case "menlo":
+      return FONT_FAMILY.Cascadia;
+    case "helvetica":
+    case "arial":
+      return FONT_FAMILY.Helvetica;
+    case "comicshanns":
+    case "comic":
+      return FONT_FAMILY["Comic Shanns"];
+    case "liberation":
+    case "liberationsans":
+      return FONT_FAMILY["Liberation Sans"];
+    case "nunito":
+      return FONT_FAMILY.Nunito;
     default:
       return DEFAULT_FONT_FAMILY;
   }
@@ -90,6 +109,10 @@ export const normalizeMiroColor = (
   if (lower in MIRO_COLOR_MAP) {
     return MIRO_COLOR_MAP[lower];
   }
+  // Fully transparent hex (e.g. #00000000 or #ffffff00)
+  if (lower.startsWith("#") && lower.length === 9 && lower.endsWith("00")) {
+    return "transparent";
+  }
   if (lower.startsWith("#") || lower.startsWith("rgb")) {
     return lower;
   }
@@ -101,15 +124,216 @@ export const getContrastingTextColor = (bgColor: string): string => {
   if (!bgColor || bgColor === "transparent") {
     return "#1e1e1e";
   }
-  const hex = bgColor.replace("#", "");
+  let hex = bgColor.replace("#", "").trim();
+  // Expand 3-digit hex (e.g. #333 -> #333333, #fff -> #ffffff)
+  if (hex.length === 3) {
+    hex = hex[0] + hex[0] + hex[1] + hex[1] + hex[2] + hex[2];
+  } else if (hex.length === 8) {
+    // 8-digit hex: strip alpha for RGB brightness calculation
+    hex = hex.substring(0, 6);
+  }
   if (hex.length === 6) {
     const r = parseInt(hex.substring(0, 2), 16);
     const g = parseInt(hex.substring(2, 4), 16);
     const b = parseInt(hex.substring(4, 6), 16);
-    const brightness = (r * 299 + g * 587 + b * 114) / 1000;
-    return brightness < 130 ? "#ffffff" : "#1e1e1e";
+    if (!Number.isNaN(r) && !Number.isNaN(g) && !Number.isNaN(b)) {
+      const brightness = (r * 299 + g * 587 + b * 114) / 1000;
+      return brightness < 130 ? "#ffffff" : "#1e1e1e";
+    }
   }
   return "#1e1e1e";
+};
+
+/**
+ * Computes polygon points for Miro's extended shape library (triangle, star, hexagon, etc.).
+ * Returns local [x, y] coordinates forming a closed loop (start point == end point),
+ * or null if the shape is a standard primitive (rectangle, ellipse, diamond).
+ */
+export const getMiroExtendedShapePoints = (
+  shapeType: string,
+  w: number,
+  h: number,
+): [number, number][] | null => {
+  const s = shapeType.toLowerCase().replace(/[\s_-]+/g, "");
+  switch (s) {
+    case "triangle":
+      return [
+        [w / 2, 0],
+        [w, h],
+        [0, h],
+        [w / 2, 0],
+      ];
+    case "triangledown":
+      return [
+        [0, 0],
+        [w, 0],
+        [w / 2, h],
+        [0, 0],
+      ];
+    case "parallelogram": {
+      const skew = w * 0.25;
+      return [
+        [skew, 0],
+        [w, 0],
+        [w - skew, h],
+        [0, h],
+        [skew, 0],
+      ];
+    }
+    case "trapezoid": {
+      const inset = w * 0.2;
+      return [
+        [inset, 0],
+        [w - inset, 0],
+        [w, h],
+        [0, h],
+        [inset, 0],
+      ];
+    }
+    case "pentagon": {
+      const cx = w / 2;
+      const cy = h / 2;
+      const rx = w / 2;
+      const ry = h / 2;
+      const pts: [number, number][] = [];
+      for (let i = 0; i < 5; i++) {
+        const a = (i * 2 * Math.PI) / 5 - Math.PI / 2;
+        pts.push([cx + rx * Math.cos(a), cy + ry * Math.sin(a)]);
+      }
+      pts.push([pts[0][0], pts[0][1]]);
+      return pts;
+    }
+    case "hexagon": {
+      return [
+        [w * 0.25, 0],
+        [w * 0.75, 0],
+        [w, h * 0.5],
+        [w * 0.75, h],
+        [w * 0.25, h],
+        [0, h * 0.5],
+        [w * 0.25, 0],
+      ];
+    }
+    case "octagon": {
+      const cut = Math.min(w, h) * 0.28;
+      return [
+        [cut, 0],
+        [w - cut, 0],
+        [w, cut],
+        [w, h - cut],
+        [w - cut, h],
+        [cut, h],
+        [0, h - cut],
+        [0, cut],
+        [cut, 0],
+      ];
+    }
+    case "star": {
+      const cx = w / 2;
+      const cy = h / 2;
+      const rx = w / 2;
+      const ry = h / 2;
+      const pts: [number, number][] = [];
+      for (let i = 0; i < 10; i++) {
+        const rRatio = i % 2 === 0 ? 1 : 0.42;
+        const a = (i * 2 * Math.PI) / 10 - Math.PI / 2;
+        pts.push([
+          cx + rx * rRatio * Math.cos(a),
+          cy + ry * rRatio * Math.sin(a),
+        ]);
+      }
+      pts.push([pts[0][0], pts[0][1]]);
+      return pts;
+    }
+    case "cross": {
+      const w1 = w / 3;
+      const w2 = (2 * w) / 3;
+      const h1 = h / 3;
+      const h2 = (2 * h) / 3;
+      return [
+        [w1, 0],
+        [w2, 0],
+        [w2, h1],
+        [w, h1],
+        [w, h2],
+        [w2, h2],
+        [w2, h],
+        [w1, h],
+        [w1, h2],
+        [0, h2],
+        [0, h1],
+        [w1, h1],
+        [w1, 0],
+      ];
+    }
+    case "rightarrow":
+      return [
+        [0, h * 0.25],
+        [w * 0.6, h * 0.25],
+        [w * 0.6, 0],
+        [w, h * 0.5],
+        [w * 0.6, h],
+        [w * 0.6, h * 0.75],
+        [0, h * 0.75],
+        [0, h * 0.25],
+      ];
+    case "leftarrow":
+      return [
+        [w, h * 0.25],
+        [w * 0.4, h * 0.25],
+        [w * 0.4, 0],
+        [0, h * 0.5],
+        [w * 0.4, h],
+        [w * 0.4, h * 0.75],
+        [w, h * 0.75],
+        [w, h * 0.25],
+      ];
+    case "leftrightarrow":
+      return [
+        [w * 0.25, 0],
+        [0, h * 0.5],
+        [w * 0.25, h],
+        [w * 0.25, h * 0.7],
+        [w * 0.75, h * 0.7],
+        [w * 0.75, h],
+        [w, h * 0.5],
+        [w * 0.75, 0],
+        [w * 0.75, h * 0.3],
+        [w * 0.25, h * 0.3],
+        [w * 0.25, 0],
+      ];
+    case "cylinder":
+    case "can": {
+      const topArc = h * 0.15;
+      return [
+        [0, topArc],
+        [w * 0.5, 0],
+        [w, topArc],
+        [w, h - topArc],
+        [w * 0.5, h],
+        [0, h - topArc],
+        [0, topArc],
+      ];
+    }
+    case "wedgeroundrectanglecallout":
+    case "roundrectanglecallout": {
+      const tailW = Math.min(24, w * 0.2);
+      const tailH = Math.min(20, h * 0.2);
+      const boxH = h - tailH;
+      return [
+        [0, 0],
+        [w, 0],
+        [w, boxH],
+        [w * 0.4 + tailW, boxH],
+        [w * 0.2, h],
+        [w * 0.4, boxH],
+        [0, boxH],
+        [0, 0],
+      ];
+    }
+    default:
+      return null;
+  }
 };
 
 /** Map Miro line endings / stroke caps to valid Firo Arrowheads. */
@@ -178,6 +402,20 @@ export interface ConvertedAsset {
   mimeType: string;
 }
 
+export interface MiroItemCounts {
+  stickyNotes: number;
+  shapes: number;
+  connectors: number;
+  frames: number;
+  tables: number;
+  cards: number;
+  codeBlocks: number;
+  images: number;
+  drawings: number;
+  embeds: number;
+  total: number;
+}
+
 export interface MiroConversionResult {
   board: {
     elementSchemaVersion: number;
@@ -192,6 +430,7 @@ export interface MiroConversionResult {
   };
   assetsToPut: Map<string, ConvertedAsset>;
   warnings: string[];
+  itemCounts?: MiroItemCounts;
 }
 
 export interface ConvertMiroOptions {
@@ -205,8 +444,25 @@ export const convertMiroItemsToFiro = async (
   options: ConvertMiroOptions = {},
 ): Promise<MiroConversionResult> => {
   const warnings: string[] = [];
-  const elements: (Record<string, unknown> & { _miroIndex?: number })[] = [];
+  const elements: (Record<string, unknown> & {
+    _miroIndex?: number;
+    _isCard?: boolean;
+  })[] = [];
   const assetsToPut = new Map<string, ConvertedAsset>();
+
+  const itemCounts: MiroItemCounts = {
+    stickyNotes: 0,
+    shapes: 0,
+    connectors: 0,
+    frames: 0,
+    tables: 0,
+    cards: 0,
+    codeBlocks: 0,
+    images: 0,
+    drawings: 0,
+    embeds: 0,
+    total: 0,
+  };
 
   // --------------------------------------------------------------------------
   // Pass 1: Index items by ID
@@ -305,14 +561,79 @@ export const convertMiroItemsToFiro = async (
     ) {
       width = 300;
       height = 180;
+    } else if (
+      (item.type === "table" || item.type === "matrix") &&
+      !item.geometry?.width &&
+      !item.width
+    ) {
+      width = 600;
+      height = 360;
+    } else if (
+      (item.type === "code_block" ||
+        item.type === "code" ||
+        item.type === "code_widget") &&
+      !item.geometry?.width &&
+      !item.width
+    ) {
+      width = 440;
+      height = 240;
+    } else if (
+      (item.type === "mindmap_node" || item.type === "mind_map") &&
+      !item.geometry?.width &&
+      !item.width
+    ) {
+      width = 200;
+      height = 60;
     }
 
-    const rawX = item.position?.x ?? item.x ?? 0;
-    const rawY = item.position?.y ?? item.y ?? 0;
-    const origin =
+    const rawPts = item.points ?? item.data?.points ?? item.lines?.[0];
+    let ptMinX = Infinity;
+    let ptMaxX = -Infinity;
+    let ptMinY = Infinity;
+    let ptMaxY = -Infinity;
+    if (Array.isArray(rawPts) && rawPts.length > 0) {
+      for (const p of rawPts) {
+        if (Array.isArray(p) && p.length >= 2) {
+          if (p[0] < ptMinX) {
+            ptMinX = p[0];
+          }
+          if (p[0] > ptMaxX) {
+            ptMaxX = p[0];
+          }
+          if (p[1] < ptMinY) {
+            ptMinY = p[1];
+          }
+          if (p[1] > ptMaxY) {
+            ptMaxY = p[1];
+          }
+        }
+      }
+      if (
+        Number.isFinite(ptMinX) &&
+        Number.isFinite(ptMaxX) &&
+        !item.geometry?.width &&
+        !item.width
+      ) {
+        width = Math.max(10, ptMaxX - ptMinX);
+        height = Math.max(10, ptMaxY - ptMinY);
+      }
+    }
+
+    let rawX = item.position?.x ?? item.x;
+    let rawY = item.position?.y ?? item.y;
+    let origin =
       item.position?.origin ??
-      (item.origin as "center" | "top-left" | undefined) ??
-      "center";
+      (item.origin as "center" | "top-left" | undefined);
+
+    if (rawX === undefined) {
+      rawX = Number.isFinite(ptMinX) ? ptMinX : 0;
+      origin = origin ?? "top-left";
+    }
+    if (rawY === undefined) {
+      rawY = Number.isFinite(ptMinY) ? ptMinY : 0;
+      origin = origin ?? "top-left";
+    }
+    origin = origin ?? "center";
     const angle =
       (item.geometry?.rotation ?? item.rotation ?? 0) * (Math.PI / 180);
 
@@ -556,6 +877,8 @@ export const convertMiroItemsToFiro = async (
     switch (item.type) {
       case "section":
       case "frame": {
+        itemCounts.frames++;
+        itemCounts.total++;
         const title =
           item.data?.title ??
           item.title ??
@@ -578,6 +901,8 @@ export const convertMiroItemsToFiro = async (
       }
 
       case "sticky_note": {
+        itemCounts.stickyNotes++;
+        itemCounts.total++;
         const rawContent = item.data?.content ?? item.content;
         const text = miroHtmlToPlainText(rawContent);
         const richText = miroHtmlToProseMirror(rawContent);
@@ -619,23 +944,16 @@ export const convertMiroItemsToFiro = async (
       }
 
       case "shape": {
+        itemCounts.shapes++;
+        itemCounts.total++;
         const shapeType = String(
           item.data?.shape ?? item.shape ?? "rectangle",
         ).toLowerCase();
-        let firoType: "rectangle" | "ellipse" | "diamond" = "rectangle";
-        let roundness: { type: number } | null = null;
-
-        if (shapeType === "circle" || shapeType === "oval") {
-          firoType = "ellipse";
-        } else if (shapeType === "rhombus" || shapeType === "diamond") {
-          firoType = "diamond";
-        } else if (
-          shapeType === "round_rectangle" ||
-          shapeType === "rounded_rectangle"
-        ) {
-          firoType = "rectangle";
-          roundness = { type: 3 }; // ADAPTIVE_RADIUS
-        }
+        const extendedPoints = getMiroExtendedShapePoints(
+          shapeType,
+          bounds.width,
+          bounds.height,
+        );
 
         const bg = normalizeMiroColor(item.style?.fillColor, "transparent");
         const stroke = normalizeMiroColor(item.style?.borderColor, "#1e1e1e");
@@ -650,15 +968,72 @@ export const convertMiroItemsToFiro = async (
           boundElements.push({ id: textId, type: "text" });
         }
 
-        elements.push({
-          ...baseFields,
-          ...bounds,
-          type: firoType,
-          backgroundColor: bg,
-          strokeColor: stroke,
-          roundness,
-          boundElements,
-        });
+        if (extendedPoints) {
+          // Extended polygon shape (triangle, star, hexagon, trapezoid, etc.)
+          const shapeGroup = `miro_shape_${id}`;
+          const shapeGroupIds = [...itemGroupIds, shapeGroup];
+
+          // Transparent bindable container so connectors targeting `id` can bind properly
+          elements.push({
+            ...baseFields,
+            ...bounds,
+            id,
+            type: "rectangle",
+            backgroundColor: "transparent",
+            strokeColor: "transparent",
+            strokeWidth: 0,
+            roundness: null,
+            groupIds: shapeGroupIds,
+            boundElements,
+          });
+
+          // Precise polygon element
+          elements.push({
+            ...baseFields,
+            id: `${id}_polygon`,
+            x: bounds.x,
+            y: bounds.y,
+            width: bounds.width,
+            height: bounds.height,
+            angle: bounds.angle,
+            type: "line",
+            points: extendedPoints,
+            isPathALoop: true,
+            backgroundColor: bg,
+            strokeColor: stroke,
+            strokeWidth: Math.max(1, baseFields.strokeWidth),
+            strokeStyle: baseFields.strokeStyle,
+            roundness: null,
+            groupIds: shapeGroupIds,
+            boundElements: [],
+          });
+        } else {
+          // Standard primitive
+          let firoType: "rectangle" | "ellipse" | "diamond" = "rectangle";
+          let roundness: { type: number } | null = null;
+
+          if (shapeType === "circle" || shapeType === "oval") {
+            firoType = "ellipse";
+          } else if (shapeType === "rhombus" || shapeType === "diamond") {
+            firoType = "diamond";
+          } else if (
+            shapeType === "round_rectangle" ||
+            shapeType === "rounded_rectangle"
+          ) {
+            firoType = "rectangle";
+            roundness = { type: 3 }; // ADAPTIVE_RADIUS
+          }
+
+          elements.push({
+            ...baseFields,
+            ...bounds,
+            type: firoType,
+            backgroundColor: bg,
+            strokeColor: stroke,
+            roundness,
+            boundElements,
+          });
+        }
 
         if (contentText) {
           // The export carries an explicit text color per shape; only fall
@@ -683,15 +1058,6 @@ export const convertMiroItemsToFiro = async (
             );
           }
 
-          // The label is a freestanding annotation in the document model
-          // (shapes carry no text), so wrapping and alignment have to be
-          // baked into its geometry. autoResize: false makes the editor wrap
-          // at the element width - the shape's width - instead of re-fitting
-          // one long line, and the wrap/height below come from the renderer's
-          // own wrapText/measureText pipeline, so what is stored is what the
-          // canvas lays out. Only an explicit exported alignment moves the
-          // block vertically: middle/bottom place it, top or an absent value
-          // keeps the shape's top edge.
           const exportedVAlign = item.style?.textAlignVertical;
           const labelFont = getFontString({
             fontSize,
@@ -726,6 +1092,9 @@ export const convertMiroItemsToFiro = async (
             strokeColor: textColor,
             backgroundColor: "transparent",
             containerId: id,
+            groupIds: extendedPoints
+              ? [...itemGroupIds, `miro_shape_${id}`]
+              : itemGroupIds,
             autoResize: false,
             lineHeight: 1.25,
           });
@@ -734,6 +1103,7 @@ export const convertMiroItemsToFiro = async (
       }
 
       case "text": {
+        itemCounts.total++;
         const rawContent = item.data?.content ?? item.content;
         const text = miroHtmlToPlainText(rawContent);
         const richText = miroHtmlToProseMirror(rawContent);
@@ -766,8 +1136,419 @@ export const convertMiroItemsToFiro = async (
         break;
       }
 
+      case "table":
+      case "matrix": {
+        itemCounts.tables++;
+        itemCounts.total++;
+
+        const rawCols = item.data?.columns ?? item.columns;
+        const rawRows = item.data?.rows ?? item.rows;
+        const rawCells = (item.data?.cells ?? item.cells) as
+          | MiroTableCell[]
+          | undefined;
+
+        let numCols = 3;
+        let colWidths: number[] = [];
+        if (Array.isArray(rawCols) && rawCols.length > 0) {
+          numCols = rawCols.length;
+          colWidths = rawCols.map(
+            (c) => Number(c?.width) || bounds.width / numCols,
+          );
+        } else if (typeof rawCols === "number" && rawCols > 0) {
+          numCols = rawCols;
+          colWidths = Array(numCols).fill(bounds.width / numCols);
+        } else {
+          colWidths = [bounds.width / 3, bounds.width / 3, bounds.width / 3];
+        }
+
+        let numRows = 3;
+        let rowHeights: number[] = [];
+        if (Array.isArray(rawRows) && rawRows.length > 0) {
+          numRows = rawRows.length;
+          rowHeights = rawRows.map(
+            (r) => Number(r?.height) || bounds.height / numRows,
+          );
+        } else if (typeof rawRows === "number" && rawRows > 0) {
+          numRows = rawRows;
+          rowHeights = Array(numRows).fill(bounds.height / numRows);
+        } else {
+          rowHeights = [
+            bounds.height / 3,
+            bounds.height / 3,
+            bounds.height / 3,
+          ];
+        }
+
+        const tableGroupId = `miro_table_${id}`;
+        const tableGroupIds = [...itemGroupIds, tableGroupId];
+
+        const cellsByRowCol = new Map<string, MiroTableCell>();
+        if (Array.isArray(rawCells)) {
+          for (let cIdx = 0; cIdx < rawCells.length; cIdx++) {
+            const cell = rawCells[cIdx];
+            const r = cell.row ?? Math.floor(cIdx / numCols);
+            const c = cell.column ?? cIdx % numCols;
+            cellsByRowCol.set(`${r}_${c}`, cell);
+          }
+        }
+
+        let currentY = bounds.y;
+        for (let r = 0; r < numRows; r++) {
+          const rh = rowHeights[r] ?? bounds.height / numRows;
+          let currentX = bounds.x;
+          for (let c = 0; c < numCols; c++) {
+            const cw = colWidths[c] ?? bounds.width / numCols;
+            const cellKey = `${r}_${c}`;
+            const cellData = cellsByRowCol.get(cellKey);
+            const cellId = `${id}_cell_${r}_${c}`;
+            const cellTextId = `${cellId}_text`;
+
+            const cellContentRaw =
+              cellData?.content ?? (cellData as any)?.text ?? "";
+            const cellText = miroHtmlToPlainText(cellContentRaw);
+            const cellRichText = miroHtmlToProseMirror(cellContentRaw);
+
+            const isHeader = r === 0;
+            const defaultCellBg = isHeader ? "#f5f6f8" : "#ffffff";
+            const cellBg = normalizeMiroColor(
+              cellData?.style?.fillColor,
+              defaultCellBg,
+            );
+            const cellTextColor = cellData?.style?.color
+              ? normalizeMiroColor(cellData.style.color, "#1e1e1e")
+              : getContrastingTextColor(cellBg);
+
+            const cellBoundElements: { id: string; type: "text" }[] = [];
+            if (cellText) {
+              cellBoundElements.push({ id: cellTextId, type: "text" });
+            }
+
+            elements.push({
+              ...baseFields,
+              id: cellId,
+              x: currentX,
+              y: currentY,
+              width: cw,
+              height: rh,
+              angle: bounds.angle,
+              type: "rectangle",
+              backgroundColor: cellBg,
+              strokeColor: "#d0d0d0",
+              strokeWidth: 1,
+              strokeStyle: "solid",
+              roundness: null,
+              groupIds: tableGroupIds,
+              boundElements: cellBoundElements,
+            });
+
+            if (cellText) {
+              const cellFontSize = Number(cellData?.style?.fontSize) || 13;
+              const cellFont = getFontString({
+                fontSize: cellFontSize,
+                fontFamily: mapMiroFontFamily(cellData?.style?.fontFamily),
+              });
+              const cellPadding = 8;
+              const maxTextW = Math.max(20, cw - cellPadding * 2);
+              const wrappedCellText = wrapText(cellText, cellFont, maxTextW);
+              const metrics = measureText(
+                wrappedCellText,
+                cellFont,
+                1.25 as any,
+              );
+              const textY = currentY + Math.max(2, (rh - metrics.height) / 2);
+
+              elements.push({
+                ...baseFields,
+                id: cellTextId,
+                x: currentX + cellPadding,
+                y: textY,
+                width: maxTextW,
+                height: metrics.height,
+                angle: bounds.angle,
+                type: "text",
+                text: wrappedCellText,
+                richText: cellRichText,
+                fontSize: cellFontSize,
+                fontFamily: mapMiroFontFamily(cellData?.style?.fontFamily),
+                textAlign: cellData?.style?.textAlign ?? "left",
+                verticalAlign: cellData?.style?.textAlignVertical ?? "middle",
+                strokeColor: cellTextColor,
+                backgroundColor: "transparent",
+                containerId: cellId,
+                groupIds: tableGroupIds,
+                autoResize: false,
+                lineHeight: 1.25,
+              });
+            }
+
+            currentX += cw;
+          }
+          currentY += rh;
+        }
+        break;
+      }
+
+      case "code_block":
+      case "code":
+      case "code_widget": {
+        itemCounts.codeBlocks++;
+        itemCounts.total++;
+
+        const rawCode =
+          item.data?.content ??
+          item.content ??
+          item.data?.code ??
+          item.code ??
+          "";
+        const codeText =
+          typeof rawCode === "string" ? rawCode : String(rawCode ?? "");
+        const lang = String(item.data?.language ?? item.language ?? "")
+          .trim()
+          .toUpperCase();
+
+        const codeGroupId = `miro_code_${id}`;
+        const codeGroupIds = [...itemGroupIds, codeGroupId];
+        const containerTextId = `${id}_text`;
+
+        const hasLangBadge = Boolean(lang);
+        const headerH = hasLangBadge ? 28 : 0;
+        const padX = 16;
+        const padY = 16;
+
+        elements.push({
+          ...baseFields,
+          ...bounds,
+          type: "rectangle",
+          backgroundColor: "#1e1e1e",
+          strokeColor: "#333333",
+          strokeWidth: 1,
+          roundness: { type: 3 },
+          groupIds: codeGroupIds,
+          boundElements: [{ id: containerTextId, type: "text" }],
+        });
+
+        if (hasLangBadge) {
+          const badgeId = `${id}_badge`;
+          elements.push({
+            ...baseFields,
+            id: badgeId,
+            x: bounds.x + bounds.width - 80,
+            y: bounds.y + 8,
+            width: 68,
+            height: 18,
+            angle: bounds.angle,
+            type: "text",
+            text: lang,
+            richText: miroHtmlToProseMirror(lang),
+            fontSize: 10,
+            fontFamily: FONT_FAMILY.Cascadia,
+            textAlign: "right",
+            verticalAlign: "top",
+            strokeColor: "#858585",
+            backgroundColor: "transparent",
+            groupIds: codeGroupIds,
+            autoResize: false,
+            lineHeight: 1.25,
+          });
+        }
+
+        elements.push({
+          ...baseFields,
+          id: containerTextId,
+          x: bounds.x + padX,
+          y: bounds.y + padY + headerH,
+          width: Math.max(40, bounds.width - padX * 2),
+          height: Math.max(20, bounds.height - padY * 2 - headerH),
+          angle: bounds.angle,
+          type: "text",
+          text: codeText,
+          richText: miroHtmlToProseMirror(codeText),
+          fontSize: 13,
+          fontFamily: FONT_FAMILY.Cascadia,
+          textAlign: "left",
+          verticalAlign: "top",
+          strokeColor: "#d4d4d4",
+          backgroundColor: "transparent",
+          containerId: id,
+          groupIds: codeGroupIds,
+          autoResize: false,
+          lineHeight: 1.25,
+        });
+        break;
+      }
+
+      case "drawing":
+      case "pen": {
+        itemCounts.drawings++;
+        itemCounts.total++;
+
+        const rawPts = item.points ?? item.data?.points ?? item.lines?.[0];
+        let localPoints: [number, number][] = [];
+        if (Array.isArray(rawPts) && rawPts.length > 0) {
+          let minX = Infinity;
+          let minY = Infinity;
+          for (const p of rawPts) {
+            if (Array.isArray(p) && p.length >= 2) {
+              if (p[0] < minX) {
+                minX = p[0];
+              }
+              if (p[1] < minY) {
+                minY = p[1];
+              }
+            }
+          }
+          localPoints = rawPts.map((p) => [p[0] - minX, p[1] - minY]);
+        }
+        if (localPoints.length === 0) {
+          localPoints = [
+            [0, 0],
+            [bounds.width, bounds.height],
+          ];
+        }
+
+        const strokeColor = normalizeMiroColor(
+          item.style?.strokeColor ?? item.style?.color,
+          "#1e1e1e",
+        );
+        const strokeWidth = Number(item.style?.strokeWidth) || 2;
+
+        elements.push({
+          ...baseFields,
+          ...bounds,
+          type: "freedraw",
+          points: localPoints,
+          pressures: Array(localPoints.length).fill(0.5),
+          simulatePressure: true,
+          strokeColor,
+          strokeWidth,
+          backgroundColor: "transparent",
+        });
+        break;
+      }
+
+      case "mindmap_node":
+      case "mind_map": {
+        itemCounts.shapes++;
+        itemCounts.total++;
+
+        const rawContent = item.data?.content ?? item.content;
+        const text = miroHtmlToPlainText(rawContent);
+        const richText = miroHtmlToProseMirror(rawContent);
+        const bg = normalizeMiroColor(item.style?.fillColor, "#ffffff");
+        const stroke = normalizeMiroColor(
+          item.style?.borderColor ?? item.style?.color,
+          "#2d9cdb",
+        );
+        const textColor = item.style?.color
+          ? normalizeMiroColor(item.style.color, "#1e1e1e")
+          : getContrastingTextColor(bg);
+
+        const nodeTextId = `${id}_text`;
+        const boundElements: { id: string; type: "text" }[] = [];
+        if (text) {
+          boundElements.push({ id: nodeTextId, type: "text" });
+        }
+
+        elements.push({
+          ...baseFields,
+          ...bounds,
+          type: "rectangle",
+          backgroundColor: bg,
+          strokeColor: stroke,
+          roundness: { type: 3 },
+          boundElements,
+        });
+
+        if (text) {
+          const fontSize = Number(item.style?.fontSize) || 14;
+          const nodeFont = getFontString({
+            fontSize,
+            fontFamily: mapMiroFontFamily(item.style?.fontFamily),
+          });
+          const wrapped = wrapText(text, nodeFont, bounds.width);
+          const metrics = measureText(wrapped, nodeFont, 1.25 as any);
+
+          elements.push({
+            ...baseFields,
+            id: nodeTextId,
+            x: bounds.x,
+            y: bounds.y + Math.max(0, (bounds.height - metrics.height) / 2),
+            width: bounds.width,
+            height: metrics.height,
+            angle: bounds.angle,
+            type: "text",
+            text: wrapped,
+            richText,
+            fontSize,
+            fontFamily: mapMiroFontFamily(item.style?.fontFamily),
+            textAlign: item.style?.textAlign ?? "center",
+            verticalAlign: "middle",
+            strokeColor: textColor,
+            backgroundColor: "transparent",
+            containerId: id,
+            autoResize: false,
+            lineHeight: 1.25,
+          });
+        }
+        break;
+      }
+
+      case "curve":
       case "connector":
       case "line": {
+        const hasEndpoints = Boolean(
+          item.start?.item ||
+            item.end?.item ||
+            item.startItem?.id ||
+            item.endItem?.id,
+        );
+        const hasPoints = Array.isArray(item.points) && item.points.length > 0;
+
+        if (item.type === "curve" && hasPoints && !hasEndpoints) {
+          itemCounts.drawings++;
+          itemCounts.total++;
+          const rawPts = item.points!;
+          let minX = Infinity;
+          let minY = Infinity;
+          for (const p of rawPts) {
+            if (Array.isArray(p) && p.length >= 2) {
+              if (p[0] < minX) {
+                minX = p[0];
+              }
+              if (p[1] < minY) {
+                minY = p[1];
+              }
+            }
+          }
+          const localPoints: [number, number][] = rawPts.map((p) => [
+            p[0] - minX,
+            p[1] - minY,
+          ]);
+
+          elements.push({
+            ...baseFields,
+            ...bounds,
+            type: "freedraw",
+            points: localPoints,
+            pressures: Array(localPoints.length).fill(0.5),
+            simulatePressure: true,
+            strokeColor: normalizeMiroColor(
+              item.style?.strokeColor ?? item.style?.color,
+              "#1e1e1e",
+            ),
+            strokeWidth: Number(item.style?.strokeWidth) || 2,
+            backgroundColor: "transparent",
+          });
+          break;
+        }
+
+        if (item.type === "curve" && !hasEndpoints && !hasPoints) {
+          warnings.push(`Unsupported Miro item type "curve" (id: ${id})`);
+          break;
+        }
+
+        itemCounts.connectors++;
+        itemCounts.total++;
         let startX = bounds.x;
         let startY = bounds.y;
         let endX = bounds.x + bounds.width;
@@ -836,6 +1617,33 @@ export const convertMiroItemsToFiro = async (
         const dx = endX - startX;
         const dy = endY - startY;
 
+        // Arrowheads and stroke caps
+        const startCap = item.style?.startCap ?? item.style?.startStrokeCap;
+        const endCap =
+          item.style?.endCap ??
+          item.style?.endStrokeCap ??
+          (item.type === "connector" ? "arrow" : undefined);
+
+        const startArrowhead = mapMiroCapToArrowhead(startCap);
+        const endArrowhead = mapMiroCapToArrowhead(endCap);
+
+        const startSnap = String(
+          item.start?.snapTo ??
+            (item.startPosition as any)?.snapTo ??
+            (item.start as any)?.snapTo ??
+            "",
+        )
+          .toLowerCase()
+          .trim();
+        const endSnap = String(
+          item.end?.snapTo ??
+            (item.endPosition as any)?.snapTo ??
+            (item.end as any)?.snapTo ??
+            "",
+        )
+          .toLowerCase()
+          .trim();
+
         // Shape and routing: orthogonal elbow, curve, or straight
         const shape = String(
           item.shape ??
@@ -864,12 +1672,30 @@ export const convertMiroItemsToFiro = async (
               [dx, dy],
             ];
           } else {
-            points = [
-              [0, 0],
-              [dx / 2, 0],
-              [dx / 2, dy],
-              [dx, dy],
-            ];
+            // Directional routing based on snap attachment
+            const isVerticalExit =
+              startSnap === "top" ||
+              startSnap === "bottom" ||
+              (!startSnap && (endSnap === "top" || endSnap === "bottom")) ||
+              (!startSnap && !endSnap && Math.abs(dy) > Math.abs(dx));
+
+            if (isVerticalExit) {
+              // Route vertically first: down/up halfway, across to end X, then rest of Y
+              points = [
+                [0, 0],
+                [0, dy / 2],
+                [dx, dy / 2],
+                [dx, dy],
+              ];
+            } else {
+              // Route horizontally first: across halfway, up/down to end Y, then rest of X
+              points = [
+                [0, 0],
+                [dx / 2, 0],
+                [dx / 2, dy],
+                [dx, dy],
+              ];
+            }
           }
         } else if (isCurved) {
           elbowed = false;
@@ -887,16 +1713,6 @@ export const convertMiroItemsToFiro = async (
             [dx, dy],
           ];
         }
-
-        // Arrowheads and stroke caps
-        const startCap = item.style?.startCap ?? item.style?.startStrokeCap;
-        const endCap =
-          item.style?.endCap ??
-          item.style?.endStrokeCap ??
-          (item.type === "connector" ? "arrow" : undefined);
-
-        const startArrowhead = mapMiroCapToArrowhead(startCap);
-        const endArrowhead = mapMiroCapToArrowhead(endCap);
 
         const stroke = normalizeMiroColor(
           item.style?.strokeColor ?? item.style?.color,
@@ -1012,6 +1828,8 @@ export const convertMiroItemsToFiro = async (
 
       case "image":
       case "document": {
+        itemCounts.images++;
+        itemCounts.total++;
         let fileId: string | null = null;
         let status: "pending" | "saved" = "pending";
 
@@ -1160,33 +1978,193 @@ export const convertMiroItemsToFiro = async (
 
       case "card":
       case "app_card": {
-        const title = item.data?.title ?? item.title ?? "";
+        itemCounts.cards++;
+        itemCounts.total++;
+
+        const title = String(item.data?.title ?? item.title ?? "").trim();
         const rawDesc =
           item.data?.description ??
           (typeof item.description === "string" ? item.description : undefined);
-        const desc = miroHtmlToPlainText(rawDesc);
-        const cardText = desc ? `${title}\n\n${desc}` : title;
-        const fullContent = rawDesc ? `${title}<br/><br/>${rawDesc}` : title;
-        const richText = miroHtmlToProseMirror(fullContent);
+        const desc = miroHtmlToPlainText(rawDesc).trim();
+
+        const bg = normalizeMiroColor(
+          typeof item.style?.fillColor === "string"
+            ? item.style.fillColor
+            : typeof (item.style as any)?.backgroundColor === "string"
+            ? (item.style as any).backgroundColor
+            : undefined,
+          "#ffffff",
+        );
+        const cardTheme = normalizeMiroColor(
+          typeof (item.style as any)?.cardTheme === "string"
+            ? (item.style as any).cardTheme
+            : typeof (item.data as any)?.cardTheme === "string"
+            ? (item.data as any).cardTheme
+            : typeof item.style?.borderColor === "string"
+            ? item.style.borderColor
+            : typeof item.style?.color === "string"
+            ? item.style.color
+            : undefined,
+          "#2d9cdb",
+        );
+
+        const cardGroupId = `miro_card_${id}`;
+        const cardGroupIds = [...itemGroupIds, cardGroupId];
+
+        const rawStatus = item.data?.status ?? (item as any).status;
+        const statusText =
+          typeof rawStatus === "string" ? rawStatus.trim() : "";
+
+        // Container rectangle
+        const containerTextId = `${id}_text`;
+        const boundElements: { id: string; type: "text" }[] = [];
+        if (title || desc) {
+          boundElements.push({ id: containerTextId, type: "text" });
+        }
 
         elements.push({
           ...baseFields,
           ...bounds,
-          type: "stickynote",
-          text: cardText,
-          richText,
-          fontSize: 16,
-          fontFamily: mapMiroFontFamily(item.style?.fontFamily),
-          textAlign: "left",
-          verticalAlign: "top",
-          backgroundColor: "#ffffff",
-          strokeColor: "#2d9cdb",
-          isContainer: false,
+          id,
+          type: "rectangle",
+          backgroundColor: bg,
+          strokeColor: "#e0e0e0",
+          strokeWidth: 1,
+          roundness: { type: 3 },
+          groupIds: cardGroupIds,
+          boundElements,
+          _isCard: true,
         });
+
+        // Top accent strip (4px height)
+        elements.push({
+          ...baseFields,
+          id: `${id}_accent`,
+          x: bounds.x,
+          y: bounds.y,
+          width: bounds.width,
+          height: 4,
+          angle: bounds.angle,
+          type: "rectangle",
+          backgroundColor: cardTheme,
+          strokeColor: "transparent",
+          strokeWidth: 0,
+          roundness: null,
+          groupIds: cardGroupIds,
+          boundElements: [],
+          _isCard: true,
+        });
+
+        const contentLines: string[] = [];
+        if (title) {
+          contentLines.push(title);
+        }
+        if (desc) {
+          contentLines.push(desc);
+        }
+        const fullPlainText = contentLines.join("\n\n");
+        const fullHtml = title
+          ? desc
+            ? `<p><strong>${title}</strong></p><p>${rawDesc}</p>`
+            : `<p><strong>${title}</strong></p>`
+          : rawDesc ?? "";
+        const richText = miroHtmlToProseMirror(fullHtml);
+
+        const padX = 14;
+        const padY = 14;
+        const topOffset = 8;
+        const hasStatus = Boolean(statusText);
+        const bottomOffset = hasStatus ? 30 : 0;
+        const textW = Math.max(40, bounds.width - padX * 2);
+        const textH = Math.max(
+          20,
+          bounds.height - padY * 2 - topOffset - bottomOffset,
+        );
+
+        if (fullPlainText) {
+          elements.push({
+            ...baseFields,
+            id: containerTextId,
+            x: bounds.x + padX,
+            y: bounds.y + padY + topOffset,
+            width: textW,
+            height: textH,
+            angle: bounds.angle,
+            type: "text",
+            text: fullPlainText,
+            richText,
+            fontSize: 14,
+            fontFamily: mapMiroFontFamily(item.style?.fontFamily),
+            textAlign: "left",
+            verticalAlign: "top",
+            strokeColor: "#1e1e1e",
+            backgroundColor: "transparent",
+            containerId: id,
+            groupIds: cardGroupIds,
+            autoResize: false,
+            lineHeight: 1.3,
+            _isCard: true,
+          });
+        }
+
+        // Render status pill if present
+        if (statusText) {
+          const pillW = Math.min(
+            bounds.width - padX * 2,
+            Math.max(40, statusText.length * 8 + 16),
+          );
+          const pillH = 18;
+          const pillX = bounds.x + padX;
+          const pillY = bounds.y + bounds.height - padY - pillH;
+
+          elements.push({
+            ...baseFields,
+            id: `${id}_status_bg`,
+            x: pillX,
+            y: pillY,
+            width: pillW,
+            height: pillH,
+            angle: bounds.angle,
+            type: "rectangle",
+            backgroundColor: "#f0f2f5",
+            strokeColor: "#d0d4dc",
+            strokeWidth: 1,
+            roundness: { type: 3 },
+            groupIds: cardGroupIds,
+            boundElements: [{ id: `${id}_status_text`, type: "text" }],
+            _isCard: true,
+          });
+
+          elements.push({
+            ...baseFields,
+            id: `${id}_status_text`,
+            x: pillX,
+            y: pillY + 2,
+            width: pillW,
+            height: pillH - 4,
+            angle: bounds.angle,
+            type: "text",
+            text: statusText.toUpperCase(),
+            richText: miroHtmlToProseMirror(statusText.toUpperCase()),
+            fontSize: 9,
+            fontFamily: DEFAULT_FONT_FAMILY,
+            textAlign: "center",
+            verticalAlign: "middle",
+            strokeColor: "#596780",
+            backgroundColor: "transparent",
+            containerId: `${id}_status_bg`,
+            groupIds: cardGroupIds,
+            autoResize: false,
+            lineHeight: 1.2,
+            _isCard: true,
+          });
+        }
         break;
       }
 
       case "embed": {
+        itemCounts.embeds++;
+        itemCounts.total++;
         /*
          * A Miro embed carries a live-preview URL. Firo renders live embeds
          * only for its whitelisted embeddable domains, and board embeds are
@@ -1268,9 +2246,11 @@ export const convertMiroItemsToFiro = async (
   // Stratified rendering layers:
   // - Outer frames / sections (background, depth 0)
   // - Nested frames / sections (depth 1, 2, ...)
-  // - Shapes (layer 10)
+  // - Shapes & closed polygon loops (layer 10)
   // - Images (layer 20)
-  // - Stickies & cards (layer 30)
+  // - Cards (layer 25)
+  // - Stickies (layer 30)
+  // - Freehand drawings (layer 35)
   // - Standalone text (layer 40)
   // - Connectors, lines, and their bound labels (layer 50)
   // Elements on the same layer retain their natural relative order from the Miro export.
@@ -1279,10 +2259,14 @@ export const convertMiroItemsToFiro = async (
     if (el.type === "frame") {
       return 0;
     }
+    if ((el as any)._isCard) {
+      return 25;
+    }
     if (
       el.type === "rectangle" ||
       el.type === "ellipse" ||
-      el.type === "diamond"
+      el.type === "diamond" ||
+      (el.type === "line" && (el as any).isPathALoop)
     ) {
       return 10;
     }
@@ -1291,6 +2275,9 @@ export const convertMiroItemsToFiro = async (
     }
     if (el.type === "stickynote") {
       return 30;
+    }
+    if (el.type === "freedraw") {
+      return 35;
     }
     if (el.type === "text") {
       return el.containerId ? 50 : 40;
@@ -1324,9 +2311,10 @@ export const convertMiroItemsToFiro = async (
     return idxA - idxB;
   });
 
-  // Clean up internal _miroIndex property
+  // Clean up internal _miroIndex and _isCard properties
   for (const el of elements) {
     delete el._miroIndex;
+    delete el._isCard;
   }
 
   // Drop connector bindings whose target never made it into the output
@@ -1388,5 +2376,6 @@ export const convertMiroItemsToFiro = async (
     },
     assetsToPut,
     warnings,
+    itemCounts,
   };
 };

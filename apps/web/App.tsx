@@ -314,7 +314,13 @@ import {
 import { exportStickyNotesToCsv, exportRecordsToCsv } from "./board/csv";
 import { convertFiroToExcalidraw } from "./board/excalidraw";
 import { exportFramesToZip } from "./board/batchExport";
-import { generateMiroCreationScript } from "./board/miro";
+import {
+  generateMiroCreationScript,
+  type MiroItemCounts,
+  type MiroRtbArchive,
+  type MiroItem,
+} from "./board/miro";
+import { MiroImportModal } from "./components/MiroImportModal";
 import { injectAssetsIntoEditor, uint8ArrayToDataUrl } from "./board/assets";
 import { canPickDirectory, writeFiroDirectory } from "./board/firoDownload";
 import { createBoard } from "./board/library";
@@ -2513,6 +2519,34 @@ const ExcalidrawWrapper = () => {
     info: ImportFileInfo;
     bytes: Uint8Array;
   } | null>(null);
+  const [miroPendingImport, setMiroPendingImport] = useState<{
+    rtbArchive?: MiroRtbArchive | null;
+    fileInfo?: { name: string; sizeBytes?: number; format: string };
+    itemCounts?: MiroItemCounts | null;
+    bytes?: Uint8Array;
+    miroItems?: readonly MiroItem[];
+  } | null>(null);
+
+  useEffect(() => {
+    const handleEncryptedRtb = (e: Event) => {
+      const customEvent = e as CustomEvent<{
+        archive?: MiroRtbArchive;
+        filename?: string;
+      }>;
+      if (customEvent.detail?.archive) {
+        setMiroPendingImport({
+          rtbArchive: customEvent.detail.archive,
+          fileInfo: {
+            name: customEvent.detail.filename || "Miro Board (.rtb)",
+            format: "rtb",
+          },
+        });
+      }
+    };
+    window.addEventListener("firo:miro-encrypted-rtb", handleEncryptedRtb);
+    return () =>
+      window.removeEventListener("firo:miro-encrypted-rtb", handleEncryptedRtb);
+  }, []);
   const [minimapVisible, setMinimapVisible] = useState(false);
   const [activities, setActivities] = useState<ActivityFeedItem[]>([]);
   /*
@@ -2897,6 +2931,55 @@ const ExcalidrawWrapper = () => {
         format = "json";
       }
 
+      // Special handling for Miro .rtb backups
+      if (format === "rtb") {
+        const testDoc = createFiroDoc();
+        const testRes = await importBoardFile(testDoc, bytes, { force: true });
+        if (testRes.ok) {
+          if (existingElements.length === 0) {
+            const res = await importBoardFile(doc, bytes, {
+              putAsset: async (hash, data) => {
+                await putAsset(hash, data as never, undefined);
+              },
+              force: true,
+            });
+            if (res.ok) {
+              if (res.assets && res.assets.size > 0) {
+                await ingestImportedAssets(res.assets);
+              }
+              excalidrawAPI.setToast({
+                message: `Miro board loaded (${res.elements} elements)!`,
+                closable: true,
+                duration: 4000,
+              });
+              return;
+            }
+          }
+          // Board has existing content: open MiroImportModal with item counts!
+          setMiroPendingImport({
+            fileInfo: {
+              name: filename,
+              sizeBytes: bytes.byteLength,
+              format: "rtb",
+            },
+            itemCounts: testRes.itemCounts,
+            bytes,
+          });
+          return;
+        } else if (testRes.reason === "miro-rtb-canvas-encrypted") {
+          setMiroPendingImport({
+            rtbArchive: testRes.rtbArchive,
+            fileInfo: {
+              name: filename,
+              sizeBytes: bytes.byteLength,
+              format: "rtb",
+            },
+            bytes,
+          });
+          return;
+        }
+      }
+
       // If board is empty, directly load!
       if (existingElements.length === 0) {
         const result = await importBoardFile(doc, bytes, {
@@ -2913,6 +2996,16 @@ const ExcalidrawWrapper = () => {
             message: `Board loaded (${result.elements} elements)!`,
             closable: true,
             duration: 4000,
+          });
+        } else if (result.reason === "miro-rtb-canvas-encrypted") {
+          setMiroPendingImport({
+            rtbArchive: result.rtbArchive,
+            fileInfo: {
+              name: filename,
+              sizeBytes: bytes.byteLength,
+              format: "rtb",
+            },
+            bytes,
           });
         } else {
           excalidrawAPI.setToast({
@@ -4779,6 +4872,135 @@ const ExcalidrawWrapper = () => {
             onInsert={handleImportInsert}
             onReplace={handleImportReplace}
             onOpenNew={handleImportOpenNew}
+          />
+        )}
+
+        {miroPendingImport && (
+          <MiroImportModal
+            isOpen={true}
+            onClose={() => setMiroPendingImport(null)}
+            rtbArchive={miroPendingImport.rtbArchive}
+            fileInfo={miroPendingImport.fileInfo}
+            itemCounts={miroPendingImport.itemCounts}
+            onCompanionFinish={async (jsonText) => {
+              const doc = boardDoc();
+              const result = await importBoardFile(doc, jsonText, {
+                putAsset: async (hash, data) => {
+                  await putAsset(hash, data as never, undefined);
+                },
+                miroRtbArchive: miroPendingImport.rtbArchive ?? undefined,
+                force: true,
+              });
+              if (result.ok) {
+                if (result.assets && result.assets.size > 0) {
+                  await ingestImportedAssets(result.assets);
+                }
+                excalidrawAPI?.setToast({
+                  message: `Miro board imported successfully (${result.elements} elements)!`,
+                  closable: true,
+                  duration: 5000,
+                });
+                setMiroPendingImport(null);
+              } else {
+                throw new Error(result.detail);
+              }
+            }}
+            onInsert={async () => {
+              if (!miroPendingImport.bytes) {
+                return;
+              }
+              const doc = boardDoc();
+              const result = await importBoardFile(
+                doc,
+                miroPendingImport.bytes,
+                {
+                  putAsset: async (hash, data) => {
+                    await putAsset(hash, data as never, undefined);
+                  },
+                  miroRtbArchive: miroPendingImport.rtbArchive ?? undefined,
+                  insertMode: "insert",
+                },
+              );
+              if (result.ok) {
+                if (result.assets && result.assets.size > 0) {
+                  await ingestImportedAssets(result.assets);
+                }
+                excalidrawAPI?.setToast({
+                  message: `Inserted ${result.elements} elements onto current board!`,
+                  closable: true,
+                  duration: 4000,
+                });
+                setMiroPendingImport(null);
+              }
+            }}
+            onReplace={async () => {
+              if (!miroPendingImport.bytes) {
+                return;
+              }
+              const doc = boardDoc();
+              const result = await importBoardFile(
+                doc,
+                miroPendingImport.bytes,
+                {
+                  putAsset: async (hash, data) => {
+                    await putAsset(hash, data as never, undefined);
+                  },
+                  miroRtbArchive: miroPendingImport.rtbArchive ?? undefined,
+                  insertMode: "replace",
+                  force: true,
+                },
+              );
+              if (result.ok) {
+                if (result.assets && result.assets.size > 0) {
+                  await ingestImportedAssets(result.assets);
+                }
+                excalidrawAPI?.setToast({
+                  message: `Board replaced (${result.elements} elements)!`,
+                  closable: true,
+                  duration: 4000,
+                });
+                setMiroPendingImport(null);
+              }
+            }}
+            onOpenNew={async () => {
+              if (!miroPendingImport.bytes) {
+                return;
+              }
+              const { id, mutation } = mintBoardId();
+              const newDoc = createFiroDoc();
+              newDoc.commit([mutation]);
+              const result = await importBoardFile(
+                newDoc,
+                miroPendingImport.bytes,
+                {
+                  putAsset: async (hash, data) => {
+                    await putAsset(hash, data as never, undefined);
+                  },
+                  miroRtbArchive: miroPendingImport.rtbArchive ?? undefined,
+                  force: true,
+                },
+              );
+              if (result.ok) {
+                const read = newDoc.read();
+                const metaName = read.meta?.name;
+                const bName =
+                  typeof metaName === "string" &&
+                  metaName.trim() &&
+                  metaName !== "Untitled board"
+                    ? metaName
+                    : miroPendingImport.fileInfo?.name.replace(
+                        /\.[^/.]+$/,
+                        "",
+                      ) || "Imported Miro Board";
+                const payload = JSON.stringify(serializeBoard(read));
+                await createBoard({
+                  id,
+                  name: bName,
+                  payload,
+                });
+                window.location.search = `?id=${encodeURIComponent(id)}`;
+              }
+            }}
           />
         )}
 

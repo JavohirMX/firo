@@ -30,19 +30,25 @@ export const decodeHtmlEntities = (text: string): string => {
     },
   );
 
-  // Decode decimal numeric entities (e.g., &#8226;)
+  // Decode decimal numeric entities (e.g., &#8226; or emoji &#128512;)
   decoded = decoded.replace(/&#(\d+);/g, (_, dec) => {
     try {
-      return String.fromCharCode(parseInt(dec, 10));
+      const code = parseInt(dec, 10);
+      return Number.isFinite(code) && code >= 0
+        ? String.fromCodePoint(code)
+        : _;
     } catch {
       return _;
     }
   });
 
-  // Decode hex numeric entities (e.g., &#x2022;)
+  // Decode hex numeric entities (e.g., &#x2022; or emoji &#x1F600;)
   decoded = decoded.replace(/&#x([0-9a-fA-F]+);/g, (_, hex) => {
     try {
-      return String.fromCharCode(parseInt(hex, 16));
+      const code = parseInt(hex, 16);
+      return Number.isFinite(code) && code >= 0
+        ? String.fromCodePoint(code)
+        : _;
     } catch {
       return _;
     }
@@ -63,17 +69,26 @@ export const miroHtmlToPlainText = (
 
   let text = html;
 
-  // Add bullet prefixes to unordered lists if not already prefixed
+  // Process <ol>...</ol> blocks by replacing their <li> with numbered prefixes
+  text = text.replace(/<ol[^>]*>([\s\S]*?)<\/ol>/gi, (_, listBody: string) => {
+    let counter = 0;
+    return listBody.replace(/<li[^>]*>/gi, () => {
+      counter++;
+      return `${counter}. `;
+    });
+  });
+
+  // Remaining <li> (inside <ul> or freestanding) get bullet prefixes
   text = text.replace(/<li[^>]*>/gi, "• ");
 
-  // Normalize <br></p> or <br></div> before replacing
-  text = text.replace(/<br\s*\/?>\s*<\/(p|div)>/gi, "</$1>");
+  // Normalize <br></p>, <br></div>, or <br></h1-6> before replacing
+  text = text.replace(/<br\s*\/?>\s*<\/(p|div|h[1-6])>/gi, "</$1>");
 
   // Replace <br> or <br/> with newline
   text = text.replace(/<br\s*\/?>/gi, "\n");
 
-  // Replace closing </p>, </div>, </li> with newline
-  text = text.replace(/<\/(p|div|li)>/gi, "\n");
+  // Replace closing tags </p>, </div>, </li>, </h1-6> with newline
+  text = text.replace(/<\/(p|div|li|h[1-6])>/gi, "\n");
 
   // Strip all other HTML tags
   text = text.replace(/<[^>]+>/g, "");

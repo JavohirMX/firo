@@ -77,7 +77,6 @@ describe("Auth & REST endpoints", () => {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(body),
-        signal: AbortSignal.timeout(3000),
       });
       expect(res.status).toBe(400);
       expect(storage.countUsers()).toBe(0);

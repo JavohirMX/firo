@@ -1276,4 +1276,339 @@ describe("Miro conversion", () => {
       expect(asset.bytes).toEqual(pngBytes);
     });
   });
+
+  describe("Miro 1:1 Parity Enhancements", () => {
+    it("converts extended polygon shapes into closed loop lines with bound text and containers", async () => {
+      const items: MiroItem[] = [
+        {
+          id: "poly-tri",
+          type: "shape",
+          data: { shape: "triangle", content: "Triangle Label" },
+          position: { x: 100, y: 100 },
+          geometry: { width: 120, height: 100 },
+          style: { fillColor: "#ff5722", borderColor: "#bf360c" },
+        },
+        {
+          id: "poly-star",
+          type: "shape",
+          data: { shape: "star", content: "Star Note" },
+          position: { x: 300, y: 100 },
+          geometry: { width: 150, height: 150 },
+          style: { fillColor: "#ffd600" },
+        },
+        {
+          id: "poly-hex",
+          type: "shape",
+          data: { shape: "hexagon" },
+          position: { x: 500, y: 100 },
+          geometry: { width: 100, height: 100 },
+        },
+      ];
+
+      const { board, itemCounts } = await convertMiroItemsToFiro(items);
+      expect(itemCounts?.shapes).toBe(3);
+
+      // Triangle emits: transparent bounding rectangle (for connector binding), polygon closed line, and text label
+      const triContainer = board.elements.find((el) => el.id === "poly-tri");
+      expect(triContainer).toMatchObject({
+        type: "rectangle",
+        backgroundColor: "transparent",
+        strokeColor: "transparent",
+      });
+
+      const triLine = board.elements.find((el) => el.id === "poly-tri_polygon");
+      expect(triLine).toMatchObject({
+        type: "line",
+        isPathALoop: true,
+        backgroundColor: "#ff5722",
+        strokeColor: "#bf360c",
+      });
+      expect(Array.isArray((triLine as any).points)).toBe(true);
+      expect((triLine as any).points.length).toBe(4); // 3 vertices + closing point
+
+      const triText = board.elements.find((el) => el.id === "poly-tri_text");
+      expect(triText).toMatchObject({
+        type: "text",
+        containerId: "poly-tri",
+      });
+      expect(String(triText?.text)).toContain("Triangle");
+      expect(String(triText?.text)).toContain("Label");
+
+      // Star shape has 10 vertices + closing point
+      const starLine = board.elements.find(
+        (el) => el.id === "poly-star_polygon",
+      );
+      expect(starLine).toBeDefined();
+      expect((starLine as any).isPathALoop).toBe(true);
+      expect((starLine as any).points.length).toBe(11);
+
+      // Hexagon has 6 vertices + closing point
+      const hexLine = board.elements.find((el) => el.id === "poly-hex_polygon");
+      expect(hexLine).toBeDefined();
+      expect((hexLine as any).points.length).toBe(7);
+    });
+
+    it("converts Miro tables into structured visual cell grids with header formatting", async () => {
+      const tableItem: MiroItem = {
+        id: "miro-table-1",
+        type: "table",
+        position: { x: 200, y: 300 },
+        geometry: { width: 300, height: 120 },
+        data: {
+          columns: [{ width: 100 }, { width: 200 }],
+          rows: [{ height: 40 }, { height: 80 }],
+          cells: [
+            { row: 0, column: 0, content: "Header 1" },
+            { row: 0, column: 1, content: "Header 2" },
+            { row: 1, column: 0, content: "Cell A" },
+            { row: 1, column: 1, content: "Cell B" },
+          ],
+        },
+      };
+
+      const { board, itemCounts } = await convertMiroItemsToFiro([tableItem]);
+      expect(itemCounts?.tables).toBe(1);
+
+      // Expect 4 cell rectangles + 4 text labels
+      const cells = board.elements.filter(
+        (el) =>
+          el.type === "rectangle" &&
+          String(el.id).startsWith("miro-table-1_cell_"),
+      );
+      expect(cells.length).toBe(4);
+
+      // Header cell has default subtle gray header background
+      const headerCell = board.elements.find(
+        (el) => el.id === "miro-table-1_cell_0_0",
+      );
+      expect(headerCell).toMatchObject({
+        x: 50, // 200 - 300/2
+        y: 240, // 300 - 120/2
+        width: 100,
+        height: 40,
+        backgroundColor: "#f5f6f8",
+      });
+
+      const headerText = board.elements.find(
+        (el) => el.id === "miro-table-1_cell_0_0_text",
+      );
+      expect(headerText).toMatchObject({
+        type: "text",
+        text: "Header 1",
+        containerId: "miro-table-1_cell_0_0",
+      });
+
+      // Data cell
+      const dataCell = board.elements.find(
+        (el) => el.id === "miro-table-1_cell_1_1",
+      );
+      expect(dataCell).toMatchObject({
+        x: 150, // 50 + 100
+        y: 280, // 240 + 40
+        width: 200,
+        height: 80,
+        backgroundColor: "#ffffff",
+      });
+
+      // All elements share the table group
+      expect(headerCell?.groupIds).toContain("miro_table_miro-table-1");
+      expect(dataCell?.groupIds).toContain("miro_table_miro-table-1");
+    });
+
+    it("converts Miro code blocks into dark syntax containers with Cascadia monospace font and language badges", async () => {
+      const codeItem: MiroItem = {
+        id: "code-block-1",
+        type: "code_block",
+        position: { x: 400, y: 400 },
+        geometry: { width: 320, height: 180 },
+        data: {
+          code: "const greeting = 'Hello Miro parity!';\nconsole.log(greeting);",
+          language: "typescript",
+        },
+      };
+
+      const { board, itemCounts } = await convertMiroItemsToFiro([codeItem]);
+      expect(itemCounts?.codeBlocks).toBe(1);
+
+      const container = board.elements.find((el) => el.id === "code-block-1");
+      expect(container).toMatchObject({
+        type: "rectangle",
+        backgroundColor: "#1e1e1e",
+        strokeColor: "#333333",
+      });
+
+      const badge = board.elements.find((el) => el.id === "code-block-1_badge");
+      expect(badge).toMatchObject({
+        type: "text",
+        text: "TYPESCRIPT",
+        fontFamily: FONT_FAMILY.Cascadia,
+      });
+
+      const codeText = board.elements.find(
+        (el) => el.id === "code-block-1_text",
+      );
+      expect(codeText).toMatchObject({
+        type: "text",
+        fontFamily: FONT_FAMILY.Cascadia,
+        strokeColor: "#d4d4d4",
+      });
+      expect(String(codeText?.text)).toContain(
+        "const greeting = 'Hello Miro parity!';",
+      );
+    });
+
+    it("converts Miro cards with top accent bar, rich content, and status pills", async () => {
+      const cardItem: MiroItem = {
+        id: "card-1",
+        type: "card",
+        position: { x: 600, y: 200 },
+        geometry: { width: 260, height: 140 },
+        data: {
+          title: "Implement Miro Parity",
+          description: "High fidelity import for all elements",
+          status: "in_progress",
+        },
+        style: {
+          cardTheme: "#27ae60",
+        },
+      };
+
+      const { board, itemCounts } = await convertMiroItemsToFiro([cardItem]);
+      expect(itemCounts?.cards).toBe(1);
+
+      const container = board.elements.find((el) => el.id === "card-1");
+      expect(container).toMatchObject({
+        type: "rectangle",
+        backgroundColor: "#ffffff",
+        strokeColor: "#e0e0e0",
+      });
+
+      const accentBar = board.elements.find((el) => el.id === "card-1_accent");
+      expect(accentBar).toMatchObject({
+        type: "rectangle",
+        backgroundColor: "#27ae60",
+        height: 4,
+      });
+
+      const textEl = board.elements.find((el) => el.id === "card-1_text");
+      expect(textEl).toBeDefined();
+      expect(String(textEl?.text)).toContain("Implement Miro Parity");
+      expect(String(textEl?.text)).toContain(
+        "High fidelity import for all elements",
+      );
+
+      const statusBg = board.elements.find(
+        (el) => el.id === "card-1_status_bg",
+      );
+      expect(statusBg).toBeDefined();
+      const statusText = board.elements.find(
+        (el) => el.id === "card-1_status_text",
+      );
+      expect(statusText).toMatchObject({
+        type: "text",
+        text: "IN_PROGRESS",
+      });
+
+      // Elements share card group
+      expect(container?.groupIds).toContain("miro_card_card-1");
+      expect(accentBar?.groupIds).toContain("miro_card_card-1");
+      expect(textEl?.groupIds).toContain("miro_card_card-1");
+    });
+
+    it("converts freehand drawings and pen curves into native freedraw elements", async () => {
+      const drawingItem: MiroItem = {
+        id: "draw-1",
+        type: "drawing",
+        position: { x: 100, y: 100 },
+        geometry: { width: 100, height: 80 },
+        points: [
+          [100, 100],
+          [120, 130],
+          [150, 140],
+          [200, 180],
+        ],
+        style: {
+          strokeColor: "#9c27b0",
+          strokeWidth: 4,
+        },
+      };
+
+      const { board, itemCounts } = await convertMiroItemsToFiro([drawingItem]);
+      expect(itemCounts?.drawings).toBe(1);
+
+      const freedraw = board.elements.find((el) => el.id === "draw-1");
+      expect(freedraw).toMatchObject({
+        type: "freedraw",
+        strokeColor: "#9c27b0",
+        strokeWidth: 4,
+        simulatePressure: true,
+      });
+      // Normalized local points starting from [0, 0]
+      expect((freedraw as any).points[0]).toEqual([0, 0]);
+      expect(
+        (freedraw as any).points[(freedraw as any).points.length - 1],
+      ).toEqual([100, 80]);
+    });
+
+    it("routes orthogonal elbow connectors directionally according to attachment snap points", async () => {
+      // Case 1: startSnap is "bottom" -> vertical exit first
+      const vConnector: MiroItem = {
+        id: "conn-v",
+        type: "connector",
+        shape: "elbowed",
+        position: { x: 0, y: 0 },
+        geometry: { width: 100, height: 100 },
+        start: { position: { x: 0, y: 0 }, snapTo: "bottom" },
+        end: { position: { x: 100, y: 100 }, snapTo: "top" },
+      };
+
+      // Case 2: startSnap is "right" -> horizontal exit first
+      const hConnector: MiroItem = {
+        id: "conn-h",
+        type: "connector",
+        shape: "elbowed",
+        position: { x: 0, y: 0 },
+        geometry: { width: 100, height: 100 },
+        start: { position: { x: 0, y: 0 }, snapTo: "right" },
+        end: { position: { x: 100, y: 100 }, snapTo: "left" },
+      };
+
+      const { board } = await convertMiroItemsToFiro([vConnector, hConnector]);
+
+      const vArrow = board.elements.find((el) => el.id === "conn-v");
+      expect(vArrow).toBeDefined();
+      expect((vArrow as any).elbowed).toBe(true);
+      // Vertical exit first: [0, 0] -> [0, 50] -> [100, 50] -> [100, 100]
+      expect((vArrow as any).points).toEqual([
+        [0, 0],
+        [0, 50],
+        [100, 50],
+        [100, 100],
+      ]);
+
+      const hArrow = board.elements.find((el) => el.id === "conn-h");
+      expect(hArrow).toBeDefined();
+      expect((hArrow as any).elbowed).toBe(true);
+      // Horizontal exit first: [0, 0] -> [50, 0] -> [50, 100] -> [100, 100]
+      expect((hArrow as any).points).toEqual([
+        [0, 0],
+        [50, 0],
+        [50, 100],
+        [100, 100],
+      ]);
+    });
+
+    it("formats HTML ordered lists with correct numbering prefixes in plain and rich text", () => {
+      const html =
+        "<ol><li>First step</li><li>Second step</li><li>Third step</li></ol>";
+      const plain = miroHtmlToPlainText(html);
+      expect(plain).toBe("1. First step\n2. Second step\n3. Third step");
+
+      const proseMirror = miroHtmlToProseMirror(html);
+      expect(proseMirror).toBeDefined();
+      expect((proseMirror as any).content[0].content[0].text).toContain(
+        "1. First step",
+      );
+    });
+  });
 });

@@ -43,7 +43,6 @@ import {
 import { canPickDirectory, writeFiroDirectory } from "./firoDownload";
 import { generateMiroCreationScript, type MiroRtbArchive } from "./miro";
 import { injectAssetsIntoEditor } from "./assets";
-import { MIRO_COMPANION_EXPORT_SCRIPT } from "./miro/companionExport";
 
 let pendingMiroRtb: MiroRtbArchive | null = null;
 
@@ -271,14 +270,22 @@ export const registerFileActions = (
 
       if (result.reason === "miro-rtb-canvas-encrypted") {
         pendingMiroRtb = result.rtbArchive ?? null;
+        if (typeof window !== "undefined") {
+          window.dispatchEvent(
+            new CustomEvent("firo:miro-encrypted-rtb", {
+              detail: {
+                archive: result.rtbArchive,
+                filename: picked.name,
+              },
+            }),
+          );
+        }
         api.setToast?.({
-          message:
-            `Miro backup canvas is encrypted by Miro KMS. Extracted ${
-              result.rtbArchive?.mediaFiles.size ?? 0
-            } media assets! ` +
-            `Now run this in your Miro console, save the copied JSON as items.json, and import it to finish:\n${MIRO_COMPANION_EXPORT_SCRIPT}`,
+          message: `Miro backup canvas is encrypted by Miro KMS. Extracted ${
+            result.rtbArchive?.mediaFiles.size ?? 0
+          } media assets! Complete import in the assistant dialog.`,
           closable: true,
-          duration: 15000,
+          duration: 6000,
         });
         return false;
       }

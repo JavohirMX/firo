@@ -86,6 +86,7 @@ import {
   convertMiroItemsToFiro,
   type MiroBoardMeta,
   type MiroItem,
+  type MiroItemCounts,
   type MiroResourceMeta,
   type MiroRtbArchive,
 } from "./miro";
@@ -130,6 +131,7 @@ export type ImportResult =
         string,
         { hash: string; bytes: Uint8Array; mimeType: string }
       >;
+      itemCounts?: MiroItemCounts;
     }
   | {
       ok: false;
@@ -142,6 +144,7 @@ export type ImportResult =
         | "failed";
       detail: string;
       rtbArchive?: MiroRtbArchive;
+      itemCounts?: MiroItemCounts;
     };
 
 /**
@@ -836,6 +839,7 @@ const importBoardFileInner = async (
             elements: converted.board.elements.length,
             format: "miro",
             assets: converted.assetsToPut,
+            itemCounts: converted.itemCounts,
           };
         }
         const loaded = loadBoard(converted.board);
@@ -851,6 +855,7 @@ const importBoardFileInner = async (
           elements: loaded.elements.length,
           format: "miro",
           assets: converted.assetsToPut,
+          itemCounts: converted.itemCounts,
         };
       }
 
@@ -907,6 +912,7 @@ const importBoardFileInner = async (
                 elements: converted.board.elements.length,
                 format: "miro",
                 assets: converted.assetsToPut,
+                itemCounts: converted.itemCounts,
               };
             }
             const loaded = loadBoard(converted.board);
@@ -922,6 +928,7 @@ const importBoardFileInner = async (
               elements: loaded.elements.length,
               format: "miro",
               assets: converted.assetsToPut,
+              itemCounts: converted.itemCounts,
             };
           } catch (e) {
             return {
@@ -1119,6 +1126,7 @@ const importBoardFileInner = async (
         elements: converted.board.elements.length,
         format: "miro",
         assets: converted.assetsToPut,
+        itemCounts: converted.itemCounts,
       };
     }
     const loaded = loadBoard(converted.board);
@@ -1134,6 +1142,7 @@ const importBoardFileInner = async (
       elements: loaded.elements.length,
       format: "miro",
       assets: converted.assetsToPut,
+      itemCounts: converted.itemCounts,
     };
   }
 
