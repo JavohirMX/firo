@@ -47,7 +47,8 @@ export const mapMiroFontFamily = (
   miroFontFamily: string | undefined,
 ): FontFamilyValues => {
   if (!miroFontFamily) {
-    return DEFAULT_FONT_FAMILY;
+    // Miro's default sticky note / shape font is Open Sans (not Nunito).
+    return FONT_FAMILY["Open Sans"];
   }
   switch (miroFontFamily.toLowerCase().replace(/[\s_-]+/g, "")) {
     case "notosans":
@@ -663,6 +664,7 @@ export const mapMiroCapToArrowhead = (
     case "open_arrow":
     case "pointed_arrow":
       return "arrow";
+    case "rounded_stealth":
     case "triangle":
     case "filled_triangle":
     case "filled_arrow":
@@ -1031,6 +1033,23 @@ export const convertMiroItemsToFiro = async (
   const mediaByFilename = new Map<string, { bytes: Uint8Array; ext: string }>();
 
   const mediaByHash = new Map<string, { bytes: Uint8Array; ext: string }>();
+  const hashByBytes = new WeakMap<Uint8Array, string>();
+  const hashMediaBytes = async (bytes: Uint8Array): Promise<string> => {
+    const cached = hashByBytes.get(bytes);
+    if (cached) {
+      return cached;
+    }
+    const buffer =
+      bytes.byteOffset === 0 && bytes.byteLength === bytes.buffer.byteLength
+        ? (bytes.buffer as ArrayBuffer)
+        : (bytes.buffer.slice(
+            bytes.byteOffset,
+            bytes.byteOffset + bytes.byteLength,
+          ) as ArrayBuffer);
+    const hash = await hashBytes(buffer);
+    hashByBytes.set(bytes, hash);
+    return hash;
+  };
 
   interface MediaMetadata {
     entry: { bytes: Uint8Array; ext: string };
@@ -1087,11 +1106,7 @@ export const convertMiroItemsToFiro = async (
       }
 
       const mediaEntry = { bytes, ext };
-      const buffer = bytes.buffer.slice(
-        bytes.byteOffset,
-        bytes.byteOffset + bytes.byteLength,
-      ) as ArrayBuffer;
-      mediaByHash.set(await hashBytes(buffer), mediaEntry);
+      mediaByHash.set(await hashMediaBytes(bytes), mediaEntry);
 
       // Match numeric IDs anywhere in filename (e.g. "999111.png", "img_34587645123456789_0.png")
       const digitMatches = cleanFilename.match(/\d{5,25}/g);
@@ -2409,11 +2424,45 @@ export const convertMiroItemsToFiro = async (
         } else if (isCurved) {
           elbowed = false;
           roundness = { type: 2 }; // PROPORTIONAL_RADIUS
-          points = [
-            [0, 0],
-            [dx / 2, dy / 2],
-            [dx, dy],
-          ];
+          // Generate true S-curve control points exiting/entering perpendicular
+          // to the attached edge (a collinear [dx/2, dy/2] draws a straight line).
+          const sPos = item.start?.position;
+          const ePos = item.end?.position;
+          const startVert =
+            startSnap === "top" ||
+            startSnap === "bottom" ||
+            (!startSnap &&
+              sPos &&
+              (Math.abs(sPos.y) < 0.05 || Math.abs(sPos.y - 1) < 0.05));
+          const endVert =
+            endSnap === "top" ||
+            endSnap === "bottom" ||
+            (!endSnap &&
+              ePos &&
+              (Math.abs(ePos.y) < 0.05 || Math.abs(ePos.y - 1) < 0.05));
+          const isVertical =
+            startVert || endVert || (!sPos && !ePos && Math.abs(dy) >= Math.abs(dx));
+
+          if (Math.abs(dx) < 2 || Math.abs(dy) < 2) {
+            points = [
+              [0, 0],
+              [dx, dy],
+            ];
+          } else if (isVertical) {
+            points = [
+              [0, 0],
+              [0, dy * 0.45],
+              [dx, dy * 0.55],
+              [dx, dy],
+            ];
+          } else {
+            points = [
+              [0, 0],
+              [dx * 0.45, 0],
+              [dx * 0.55, dy],
+              [dx, dy],
+            ];
+          }
         } else {
           elbowed = false;
           roundness = null;
@@ -2755,11 +2804,7 @@ export const convertMiroItemsToFiro = async (
         }
 
         if (matchedMedia) {
-          const origBuffer = matchedMedia.bytes.buffer.slice(
-            matchedMedia.bytes.byteOffset,
-            matchedMedia.bytes.byteOffset + matchedMedia.bytes.byteLength,
-          ) as ArrayBuffer;
-          const origHash = await hashBytes(origBuffer);
+          const origHash = await hashMediaBytes(matchedMedia.bytes);
           let finalBytes = matchedMedia.bytes;
           let finalHash = origHash;
           let mimeType =
@@ -2781,14 +2826,10 @@ export const convertMiroItemsToFiro = async (
             if (cached === undefined) {
               const converted = await convertHeicToPng(matchedMedia.bytes);
               if (converted.ok) {
-                const cBuf = converted.bytes.buffer.slice(
-                  converted.bytes.byteOffset,
-                  converted.bytes.byteOffset + converted.bytes.byteLength,
-                ) as ArrayBuffer;
                 cached = {
                   bytes: converted.bytes,
                   mimeType: converted.mimeType,
-                  hash: await hashBytes(cBuf),
+                  hash: await hashMediaBytes(converted.bytes),
                 };
                 heicConvertCache.set(origHash, cached);
               } else {
@@ -3087,21 +3128,59 @@ export const convertMiroItemsToFiro = async (
       }
 
       case "unsupported": {
-        // If an unsupported item has valid dimensions (e.g. Kanban boards, document cards),
-        // render it as a solid white application card matching Miro's visual presentation.
+        // Miro Web SDK v2 strips content from Miro Doc / Kanban / app widgets,
+        // returning only `type: "unsupported"` with bounding geometry.
+        // Render a clean white placeholder card so the layout stays intact.
+        importReport.stubItemsByType.unsupported =
+          (importReport.stubItemsByType.unsupported ?? 0) + 1;
         if (bounds.width > 0 && bounds.height > 0) {
           itemCounts.total++;
+          const isLargeDocLike = Math.min(bounds.width, bounds.height) >= 600;
+          const docTextId = `${id}_text`;
           elements.push({
             ...baseFields,
             ...bounds,
             type: "rectangle",
             backgroundColor: "#ffffff",
-            strokeColor: "#e0e0e0",
-            strokeWidth: 1,
+            strokeColor: "#d0d4dc",
+            strokeWidth: isLargeDocLike ? 2 : 1,
             strokeStyle: "solid",
             roundness: { type: 3 },
-            boundElements: [],
+            boundElements: isLargeDocLike
+              ? [{ id: docTextId, type: "text" }]
+              : [],
           });
+          if (isLargeDocLike) {
+            const label =
+              "Miro Doc / Widget\n(content not exposed by Miro SDK)";
+            const fontSize = Math.max(
+              24,
+              Math.min(72, Math.round(Math.min(bounds.width, bounds.height) * 0.035)),
+            );
+            elements.push({
+              ...baseFields,
+              id: docTextId,
+              x: bounds.x,
+              y: bounds.y,
+              width: bounds.width,
+              height: bounds.height,
+              angle: bounds.angle,
+              type: "text",
+              text: label,
+              richText: miroHtmlToProseMirror(
+                `<p><strong>Miro Doc / Widget</strong></p><p>(content not exposed by Miro SDK)</p>`,
+              ),
+              fontSize,
+              fontFamily: FONT_FAMILY["Open Sans"],
+              textAlign: "center",
+              verticalAlign: "middle",
+              backgroundColor: "transparent",
+              strokeColor: "#6e7781",
+              containerId: id,
+              autoResize: false,
+              lineHeight: 1.35,
+            });
+          }
         }
         break;
       }

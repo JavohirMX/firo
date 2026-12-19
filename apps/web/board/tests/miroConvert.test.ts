@@ -856,7 +856,8 @@ describe("Miro conversion", () => {
       expect(arrow?.endArrowhead).toBe("diamond");
       expect(arrow?.points).toEqual([
         [0, 0],
-        [100, 50],
+        [200 * 0.45, 0],
+        [200 * 0.55, 100],
         [200, 100],
       ]);
     });
@@ -1048,7 +1049,7 @@ describe("Miro conversion", () => {
       expect(textEl.type).toBe("text");
       // 14 * 2.5 = 35
       expect(textEl.fontSize).toBe(35);
-      expect(textEl.fontFamily).toBe(DEFAULT_FONT_FAMILY);
+      expect(textEl.fontFamily).toBe(FONT_FAMILY["Open Sans"]);
     });
 
     it("maps exported Miro font families to the bundled fonts", async () => {

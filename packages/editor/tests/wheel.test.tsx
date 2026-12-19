@@ -114,6 +114,23 @@ describe("wheel navigation", () => {
     expect(h.state.zoom.value).toBeLessThan(zoomedIn);
   });
 
+  it("responds smoothly to small trackpad pinch deltas (ctrlKey + small deltaY)", () => {
+    const start = getViewport().zoom;
+    wheel({ deltaY: -4, ctrlKey: true });
+    const afterPinch = h.state.zoom.value;
+    // Exponential pinch scaling (~4% for deltaY = -4, instead of old ~0.3%)
+    expect(afterPinch / start).toBeGreaterThan(1.03);
+    expect(afterPinch / start).toBeLessThan(1.06);
+  });
+
+  it("normalizes Firefox line-mode wheel events when zooming", () => {
+    const start = getViewport().zoom;
+    wheel({ deltaY: -3, deltaMode: 1, ctrlKey: true });
+    const afterWheel = h.state.zoom.value;
+    // -3 lines ≈ -99px -> ~10% zoom step
+    expect(afterWheel / start).toBeGreaterThan(1.08);
+  });
+
   it("does nothing on a zoom tick at the zoom limit", () => {
     API.setAppState({ zoom: { value: getNormalizedZoom(MIN_ZOOM) } });
     const start = getViewport();

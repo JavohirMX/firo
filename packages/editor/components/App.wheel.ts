@@ -87,7 +87,19 @@ export class AppWheel {
           (hasZoomModifier ||
             resolveInputDevice(this.app.state.inputDevice) === "mouse")));
     if (shouldZoom) {
-      this.zoomBy(deltaY);
+      // Normalize Firefox line/page wheel modes to approximate pixel deltas
+      const normalizedDeltaY =
+        event.deltaMode === 1
+          ? deltaY * 33
+          : event.deltaMode === 2
+          ? deltaY * 400
+          : deltaY;
+      const isTrackpadPinch =
+        event.ctrlKey &&
+        !isWheelButtonHeld &&
+        event.deltaMode === 0 &&
+        (!Number.isInteger(deltaY) || Math.abs(deltaY) < 40);
+      this.zoomBy(normalizedDeltaY, isTrackpadPinch);
       return;
     }
 
@@ -120,7 +132,7 @@ export class AppWheel {
   };
 
   /** zooms around the pointer by a wheel delta (positive = zoom out) */
-  private zoomBy = (deltaY: number) => {
+  private zoomBy = (deltaY: number, isTrackpadPinch = false) => {
     const { viewport } = this.app;
 
     const sign = Math.sign(deltaY);
@@ -138,18 +150,23 @@ export class AppWheel {
       // ticks arriving before React has flushed the previous one would
       // otherwise all start from the same zoom and collapse into one step
       (state) => {
-        // Geometric zoom scaling tuned to Miro/Figma standard.
-        // A single wheel notch (~100 delta) produces a smooth ~8% step.
-        // Small trackpad gestures produce fine fractional adjustments,
-        // and large wheel flicks are capped at 20% per tick.
-        const zoomFactor = Math.min(
-          0.2,
-          Math.max(-0.2, (absDelta / 100) * 0.08),
-        );
-        const newZoom =
-          sign > 0
-            ? state.zoom.value / (1 + zoomFactor)
-            : state.zoom.value * (1 + zoomFactor);
+        let newZoom: number;
+        if (isTrackpadPinch) {
+          // Trackpad pinch gestures emit small fractional ctrl+wheel deltas
+          // (typically 1..6 px). Exponential scaling matches Figma/Miro feel:
+          // deltaY = -4 zooms ~4% smoothly instead of a sluggish ~0.3%.
+          const scale = Math.exp(-deltaY * 0.01);
+          const clampedScale = Math.min(1.33, Math.max(0.75, scale));
+          newZoom = state.zoom.value * clampedScale;
+        } else {
+          // Mouse wheel / Cmd+scroll: smooth geometric step (~10% per 100px
+          // notch), capped at 25% per tick.
+          const zoomFactor = Math.min(0.25, (absDelta / 100) * 0.1);
+          newZoom =
+            sign > 0
+              ? state.zoom.value / (1 + zoomFactor)
+              : state.zoom.value * (1 + zoomFactor);
+        }
 
         const minZoom = state.scrollConstraints?.lockZoom
           ? state.scrollConstraints.zoom

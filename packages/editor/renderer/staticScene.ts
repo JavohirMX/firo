@@ -56,8 +56,8 @@ import type { StaticCanvasAppState, Zoom, GridType } from "../types";
 
 const GridLineColor = {
   [THEME.LIGHT]: {
-    bold: "#cccccc",
-    regular: "#e5e5e5",
+    bold: "#c4c9d1",
+    regular: "#e0e4ea",
   },
   [THEME.DARK]: {
     bold: applyDarkModeFilter("#cccccc"),
@@ -66,7 +66,7 @@ const GridLineColor = {
 } as const;
 
 const GridDotColor = {
-  [THEME.LIGHT]: "#d5d5d8",
+  [THEME.LIGHT]: "#b9bec7",
   [THEME.DARK]: applyDarkModeFilter("#505058"),
 } as const;
 
@@ -167,12 +167,12 @@ export const strokeGrid = (
   context.save();
 
   if (gridType === "dots") {
-    const majorDotRadius = 1.1 / zoom.value;
-    const minorDotRadius = 0.75 / zoom.value;
+    const majorDotRadius = 1.25 / zoom.value;
+    const minorDotRadius = 0.85 / zoom.value;
     context.fillStyle = GridDotColor[theme];
 
     // 1. Major dots
-    context.globalAlpha = 0.65;
+    context.globalAlpha = 0.85;
     context.beginPath();
     for (
       let x = offsetMajorX;
@@ -192,7 +192,7 @@ export const strokeGrid = (
 
     // 2. Minor dots with smooth alpha fade
     if (minorAlpha > 0.01) {
-      context.globalAlpha = minorAlpha * 0.65;
+      context.globalAlpha = minorAlpha * 0.8;
       context.beginPath();
       for (
         let x = offsetMinorX;
