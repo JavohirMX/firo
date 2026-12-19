@@ -143,10 +143,10 @@ describe("Miro conversion", () => {
 
   describe("color mapping", () => {
     it("maps Miro color names to hex codes and supports opacity", () => {
-      expect(normalizeMiroColor("yellow")).toBe("#fef445");
+      expect(normalizeMiroColor("yellow")).toBe("#ffdf5e");
       expect(normalizeMiroColor("cyan")).toBe("#9bf0e9");
-      expect(normalizeMiroColor("blue")).toBe("#2ea9ff");
-      expect(normalizeMiroColor("dark_blue")).toBe("#1860ff");
+      expect(normalizeMiroColor("blue")).toBe("#6cc4ff");
+      expect(normalizeMiroColor("dark_blue")).toBe("#8bd3f7");
       expect(normalizeMiroColor("#123456")).toBe("#123456");
       expect(normalizeMiroColor(undefined, "transparent")).toBe("transparent");
       expect(normalizeMiroColor("#1a1a1a", "#1e1e1e", 0.1)).toBe(
@@ -181,7 +181,7 @@ describe("Miro conversion", () => {
       // Top-left: x = 200 - 100/2 = 150, y = 200 - 100/2 = 150
       expect(note.x).toBe(150);
       expect(note.y).toBe(150);
-      expect(note.backgroundColor).toBe("#fef445");
+      expect(note.backgroundColor).toBe("#ffdf5e");
       expect(note.textAlign).toBe("center");
       expect((note.customData as any)?.autoFontSize).toBe(true);
     });
@@ -328,12 +328,14 @@ describe("Miro conversion", () => {
 
       const { board } = await convertMiroItemsToFiro(miroItems);
 
+      const circle = board.elements.find((e) => e.id === "circle_1");
+      const rect = board.elements.find((e) => e.id === "rect_1");
       expect(board.elements.length).toBe(2);
-      expect(board.elements[0].type).toBe("ellipse");
-      expect(board.elements[0].backgroundColor).toBe("#9bf0e9");
+      expect(circle?.type).toBe("ellipse");
+      expect(circle?.backgroundColor).toBe("#9bf0e9");
 
-      expect(board.elements[1].type).toBe("rectangle");
-      expect(board.elements[1].roundness).toEqual({ type: 3 });
+      expect(rect?.type).toBe("rectangle");
+      expect(rect?.roundness).toEqual({ type: 3 });
     });
 
     it("positions shape labels from exported vertical alignment and color", async () => {
@@ -909,7 +911,7 @@ describe("Miro conversion", () => {
       ];
       const { board } = await convertMiroItemsToFiro(miroItems);
       const el = board.elements.find((e) => e.id === "lp1");
-      expect(el?.backgroundColor).toBe("#ffd5f3");
+      expect(el?.backgroundColor).toBe("#f8b3e0");
     });
 
     it("honors top-level origin field from backup items", async () => {
@@ -1854,6 +1856,7 @@ describe("Miro conversion", () => {
 
       const { board, assetsToPut } = await convertMiroItemsToFiro(miroItems, {
         mediaFiles,
+        allowHeuristicMediaMatch: true,
       });
 
       expect(board.elements.length).toBe(2);
@@ -1895,6 +1898,137 @@ describe("Miro conversion", () => {
 
       expect(text?.type).toBe("text");
       expect(text?.text).toBe("C26 Final Challenge Health Pediatric ECG 1");
+    });
+
+    it("keeps unmatched images as pending placeholders by default without aspect-ratio guessing", async () => {
+      const landscapePng = new Uint8Array(24);
+      landscapePng.set([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+      landscapePng[18] = 0x04;
+      landscapePng[22] = 0x02;
+      const mediaFiles = new Map<string, Uint8Array>([
+        ["3458764510000000001.png", landscapePng],
+      ]);
+      const { board, importReport } = await convertMiroItemsToFiro(
+        [
+          {
+            id: "3458764690000000099",
+            type: "image",
+            x: 0,
+            y: 0,
+            width: 400,
+            height: 200,
+            url: "",
+          },
+        ],
+        { mediaFiles },
+      );
+      const img = board.elements.find((e) => e.id === "3458764690000000099");
+      expect(img?.status).toBe("pending");
+      expect(img?.fileId).toBeNull();
+      expect(importReport?.mediaUnmatched).toBe(1);
+    });
+
+    it("applies fillOpacity and borderOpacity to colors while keeping element opacity at 100 and borderWidth 0 intact", async () => {
+      const { board } = await convertMiroItemsToFiro([
+        {
+          id: "shape-opacity",
+          type: "shape",
+          shape: "rectangle",
+          x: 0,
+          y: 0,
+          width: 200,
+          height: 100,
+          style: {
+            fillColor: "#ff0000",
+            fillOpacity: 0.2,
+            borderColor: "#1a1a1a",
+            borderOpacity: 0.1,
+            borderWidth: 0,
+          },
+        },
+      ]);
+      const shape = board.elements.find((e) => e.id === "shape-opacity");
+      expect(shape?.opacity).toBe(100);
+      expect(shape?.strokeWidth).toBe(0);
+      expect(String(shape?.backgroundColor)).toContain("rgba(");
+      expect(String(shape?.backgroundColor)).toContain("0.2");
+      expect(String(shape?.strokeColor)).toContain("rgba(");
+      expect(String(shape?.strokeColor)).toContain("0.1");
+    });
+
+    it("layers shapes largest-area-first below stickies and text", async () => {
+      const { board } = await convertMiroItemsToFiro([
+        {
+          id: "sticky-1",
+          type: "sticky_note",
+          content: "<p>Sticky</p>",
+          x: 0,
+          y: 0,
+          width: 100,
+          height: 100,
+          exportIndex: 1,
+        },
+        {
+          id: "shape-small",
+          type: "shape",
+          shape: "rectangle",
+          x: 0,
+          y: 0,
+          width: 100,
+          height: 100,
+          exportIndex: 2,
+        },
+        {
+          id: "shape-bg",
+          type: "shape",
+          shape: "rectangle",
+          x: 0,
+          y: 0,
+          width: 1000,
+          height: 1000,
+          exportIndex: 3,
+        },
+        {
+          id: "text-top",
+          type: "text",
+          content: "<p>Top</p>",
+          x: 0,
+          y: 0,
+          width: 100,
+          height: 40,
+          exportIndex: 4,
+        },
+      ]);
+      const order = board.elementOrder;
+      expect(order.indexOf("shape-bg")).toBeLessThan(
+        order.indexOf("shape-small"),
+      );
+      expect(order.indexOf("shape-small")).toBeLessThan(
+        order.indexOf("sticky-1"),
+      );
+      expect(order.indexOf("sticky-1")).toBeLessThan(
+        order.indexOf("text-top"),
+      );
+    });
+
+    it("renders PDF document items as labelled placeholder cards instead of broken images", async () => {
+      const { board, importReport } = await convertMiroItemsToFiro([
+        {
+          id: "doc-1",
+          type: "document",
+          title: "Specs.pdf",
+          x: 100,
+          y: 100,
+          width: 300,
+          height: 400,
+        },
+      ]);
+      const card = board.elements.find((e) => e.id === "doc-1");
+      const label = board.elements.find((e) => e.id === "doc-1_text");
+      expect(card?.type).toBe("rectangle");
+      expect(label?.type).toBe("text");
+      expect(String(label?.text)).toContain("Specs.pdf");
+      expect(importReport?.documentPlaceholders).toBe(1);
     });
   });
 });

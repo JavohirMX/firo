@@ -117,6 +117,14 @@ export interface MiroItem {
   resourceId?: string | number;
   /** SHA-256 of getFile() bytes from a companion SDK export. */
   mediaSha256?: string;
+  /** MIME type reported by item.getFile() during companion export. */
+  mediaMime?: string;
+  /** Byte length reported by item.getFile() during companion export. */
+  mediaSize?: number;
+  /** Error message if item.getFile() failed during companion export. */
+  mediaError?: string;
+  /** Exact array position returned by miro.board.get() for z-order preservation. */
+  exportIndex?: number;
   language?: string;
   code?: string;
   rows?: number | MiroTableRow[];
@@ -151,4 +159,34 @@ export interface MiroRtbArchive {
   mediaFiles: Map<string, Uint8Array>;
   isEncrypted: boolean;
   encryptionVersion?: string;
+}
+
+export interface MiroCompanionEnvelope {
+  format: "firo-miro-companion";
+  version: 1;
+  exportedAt: string;
+  boardTitle?: string;
+  stats: {
+    totalItems: number;
+    hashedMedia: number;
+    failedMedia: number;
+  };
+  items: MiroItem[];
+}
+
+export interface MiroImportReport {
+  totalItems: number;
+  mediaTotal: number;
+  mediaMatchedByHash: number;
+  mediaMatchedByIdOrName: number;
+  mediaMatchedByHeuristic: number;
+  mediaUnmatched: number;
+  mediaUnmatchedIds: string[];
+  heicTotal: number;
+  heicConverted: number;
+  heicUnsupported: number;
+  documentPlaceholders: number;
+  stubItemsByType: Record<string, number>;
+  usedLegacyArrayFormat: boolean;
+  warnings: string[];
 }

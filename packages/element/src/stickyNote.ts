@@ -598,6 +598,7 @@ type FontFit = {
   fontSize: number;
   width: number;
   height: number;
+  fitsWords?: boolean;
 };
 
 // `computeBoundTextPosition` only consults the map for arrow containers
@@ -648,7 +649,11 @@ const fitStickyNoteFont = (
   };
   const doesFit = (index: number) => {
     const result = at(index);
-    return result.width <= maxWidth && result.height <= maxHeight;
+    return (
+      result.fitsWords !== false &&
+      result.width <= maxWidth &&
+      result.height <= maxHeight
+    );
   };
 
   if (steps === 0) {
@@ -734,14 +739,47 @@ export const getStickyNoteLayout = (
   );
   const baseFontSize = isAuto ? autoMaxFontSize : userBaseFontSize;
   const fontSizeMin = Math.min(STICKY_NOTE_MIN_FONT_SIZE, baseFontSize);
-  const maxWidth = Math.max(baseWidth - STICKY_NOTE_PADDING * 2, 1);
+  const horizontalPadding =
+    baseWidth > 320
+      ? Math.max(STICKY_NOTE_PADDING, Math.round(baseWidth * 0.08))
+      : STICKY_NOTE_PADDING;
+  const maxWidth = Math.max(baseWidth - horizontalPadding * 2, 1);
   const maxHeight = Math.max(baseHeight - STICKY_NOTE_BODY_INSET_Y, 0);
   const { fontFamily, lineHeight } = textElement;
 
+  const words = originalText.split(/\s+/).filter(Boolean);
   const fit = (fontSize: number): FontFit => {
     const font = getFontString({ fontFamily, fontSize });
     const text = wrapText(originalText, font, maxWidth);
-    return { text, fontSize, ...measureText(text, font, lineHeight) };
+    const measured = measureText(text, font, lineHeight);
+    // Reject sizes that force mid-word breaks without extra measureText calls:
+    // if a word is split across lines by wrapText, its token no longer appears
+    // intact in the wrapped output.
+    let fitsWords = true;
+    if (fontSize > fontSizeMin) {
+      const wrappedLines = text.split("\n");
+      const wrappedTokens = new Set<string>();
+      for (const line of wrappedLines) {
+        for (const tok of line.split(/\s+/)) {
+          if (tok) {
+            wrappedTokens.add(tok);
+          }
+        }
+      }
+      for (const word of words) {
+        if (!wrappedTokens.has(word)) {
+          fitsWords = false;
+          break;
+        }
+      }
+    }
+    return {
+      text,
+      fontSize,
+      width: measured.width,
+      height: measured.height,
+      fitsWords,
+    };
   };
 
   const isBlank = !originalText.trim();

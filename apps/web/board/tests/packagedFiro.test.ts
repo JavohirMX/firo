@@ -158,7 +158,8 @@ describe("packaged .firo and multi-format import", () => {
 
     const elements = doc.read().elements;
     expect(elements.length).toBe(2);
-    // Stratified z-order places shapes (layer 10) below sticky notes (layer 30)
+    // Stratified z-order places shapes below sticky notes so interleaved
+    // miro.board.get() responses cannot hide photos/badges behind white cards
     expect(elements[0].type).toBe("ellipse");
     expect(elements[1].type).toBe("stickynote");
     expect((elements[1] as any).text).toBe("Miro Idea");

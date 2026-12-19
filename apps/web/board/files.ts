@@ -85,6 +85,7 @@ import { isZip, unzipFiles, zipFiles } from "./zip";
 import {
   convertMiroItemsToFiro,
   type MiroBoardMeta,
+  type MiroImportReport,
   type MiroItem,
   type MiroItemCounts,
   type MiroResourceMeta,
@@ -132,6 +133,7 @@ export type ImportResult =
         { hash: string; bytes: Uint8Array; mimeType: string }
       >;
       itemCounts?: MiroItemCounts;
+      importReport?: MiroImportReport;
     }
   | {
       ok: false;
@@ -145,6 +147,7 @@ export type ImportResult =
       detail: string;
       rtbArchive?: MiroRtbArchive;
       itemCounts?: MiroItemCounts;
+      importReport?: MiroImportReport;
     };
 
 /**
@@ -697,6 +700,7 @@ const importBoardFileInner = async (
     putAsset?: AssetWriter;
     miroItems?: readonly MiroItem[];
     miroRtbArchive?: MiroRtbArchive;
+    allowHeuristicMediaMatch?: boolean;
     force?: boolean;
     insertMode?: "replace" | "insert";
     offset?: { x: number; y: number };
@@ -822,6 +826,7 @@ const importBoardFileInner = async (
           boardMeta,
           resources,
           mediaFiles,
+          allowHeuristicMediaMatch: deps.allowHeuristicMediaMatch,
         });
         if (deps?.putAsset) {
           for (const asset of converted.assetsToPut.values()) {
@@ -895,6 +900,7 @@ const importBoardFileInner = async (
               boardMeta,
               resources,
               mediaFiles,
+              allowHeuristicMediaMatch: deps?.allowHeuristicMediaMatch,
             });
             if (deps?.putAsset) {
               for (const asset of converted.assetsToPut.values()) {
@@ -1085,7 +1091,14 @@ const importBoardFileInner = async (
     };
   }
 
-  // Check if it is a Miro items export
+  // Check if it is a Miro items export (v1 companion envelope or legacy bare array)
+  const isMiroEnvelope =
+    !Array.isArray(parsedJson) &&
+    typeof parsedJson === "object" &&
+    parsedJson !== null &&
+    (parsedJson as { format?: string }).format === "firo-miro-companion" &&
+    Array.isArray((parsedJson as { items?: unknown[] }).items);
+
   const miroItems = Array.isArray(parsedJson)
     ? parsedJson
     : (parsedJson as { items?: unknown[] })?.items;
@@ -1106,10 +1119,19 @@ const importBoardFileInner = async (
         detail: "Clear or export the current board before importing.",
       };
     }
-    const converted = await convertMiroItemsToFiro(
-      miroItems as MiroItem[],
-      deps?.miroRtbArchive,
-    );
+    const envelopeBoardTitle = isMiroEnvelope
+      ? (parsedJson as { boardTitle?: string }).boardTitle
+      : undefined;
+    const mergedBoardMeta =
+      deps?.miroRtbArchive?.board ??
+      (envelopeBoardTitle ? { name: envelopeBoardTitle } : undefined);
+    const converted = await convertMiroItemsToFiro(miroItems as MiroItem[], {
+      boardMeta: mergedBoardMeta,
+      resources: deps?.miroRtbArchive?.resources,
+      mediaFiles: deps?.miroRtbArchive?.mediaFiles,
+      allowHeuristicMediaMatch: deps?.allowHeuristicMediaMatch,
+      usedLegacyArrayFormat: !isMiroEnvelope,
+    });
     if (deps?.putAsset) {
       for (const asset of converted.assetsToPut.values()) {
         await deps.putAsset(asset.hash, asset.bytes, asset.mimeType);
@@ -1127,6 +1149,7 @@ const importBoardFileInner = async (
         format: "miro",
         assets: converted.assetsToPut,
         itemCounts: converted.itemCounts,
+        importReport: converted.importReport,
       };
     }
     const loaded = loadBoard(converted.board);
@@ -1143,6 +1166,7 @@ const importBoardFileInner = async (
       format: "miro",
       assets: converted.assetsToPut,
       itemCounts: converted.itemCounts,
+      importReport: converted.importReport,
     };
   }
 

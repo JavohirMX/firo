@@ -1,12 +1,23 @@
 import React, { useEffect, useState } from "react";
 import { BoardsIcon, CloseIcon, PlusIcon, RestoreIcon } from "@firo/ui";
 
-import { MIRO_COMPANION_EXPORT_SCRIPT } from "../board/miro/companionExport";
+import {
+  MIRO_COMPANION_BOOKMARKLET_URL,
+  MIRO_COMPANION_CONSOLE_FALLBACK,
+} from "../board/miro/companionExport";
 import { pickBinaryFile } from "../board/files";
 
 import "./MiroImportModal.scss";
 
-import type { MiroItemCounts, MiroRtbArchive } from "../board/miro";
+import type {
+  MiroImportReport,
+  MiroItemCounts,
+  MiroRtbArchive,
+} from "../board/miro";
+
+export interface MiroCompanionOptions {
+  allowHeuristicMediaMatch?: boolean;
+}
 
 export interface MiroImportModalProps {
   isOpen: boolean;
@@ -18,7 +29,11 @@ export interface MiroImportModalProps {
     format?: string;
   };
   itemCounts?: MiroItemCounts | null;
-  onCompanionFinish?: (jsonText: string) => Promise<void> | void;
+  importReport?: MiroImportReport | null;
+  onCompanionFinish?: (
+    jsonText: string,
+    options?: MiroCompanionOptions,
+  ) => Promise<void> | void;
   onInsert?: () => Promise<void> | void;
   onReplace?: () => Promise<void> | void;
   onOpenNew?: () => Promise<void> | void;
@@ -30,6 +45,7 @@ export const MiroImportModal: React.FC<MiroImportModalProps> = ({
   rtbArchive,
   fileInfo,
   itemCounts,
+  importReport,
   onCompanionFinish,
   onInsert,
   onReplace,
@@ -37,6 +53,9 @@ export const MiroImportModal: React.FC<MiroImportModalProps> = ({
 }) => {
   const [copiedCmd, setCopiedCmd] = useState(false);
   const [pastedJson, setPastedJson] = useState("");
+  const [allowHeuristic, setAllowHeuristic] = useState(false);
+  const [isDraggingJson, setIsDraggingJson] = useState(false);
+  const [bookmarkletHint, setBookmarkletHint] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [isProcessing, setIsProcessing] = useState(false);
 
@@ -60,7 +79,7 @@ export const MiroImportModal: React.FC<MiroImportModalProps> = ({
 
   const handleCopyScript = () => {
     if (navigator.clipboard?.writeText) {
-      void navigator.clipboard.writeText(MIRO_COMPANION_EXPORT_SCRIPT).then(
+      void navigator.clipboard.writeText(MIRO_COMPANION_CONSOLE_FALLBACK).then(
         () => {
           setCopiedCmd(true);
           setTimeout(() => setCopiedCmd(false), 2500);
@@ -74,14 +93,16 @@ export const MiroImportModal: React.FC<MiroImportModalProps> = ({
 
   const handleProcessCompanionText = async (text: string) => {
     if (!text.trim()) {
-      setErrorMsg("Please provide Miro items JSON.");
+      setErrorMsg("Please provide the exported Miro JSON file.");
       return;
     }
     setErrorMsg(null);
     setIsProcessing(true);
     try {
       if (onCompanionFinish) {
-        await onCompanionFinish(text);
+        await onCompanionFinish(text, {
+          allowHeuristicMediaMatch: allowHeuristic,
+        });
       }
     } catch (err) {
       setErrorMsg(
@@ -97,16 +118,17 @@ export const MiroImportModal: React.FC<MiroImportModalProps> = ({
   const handlePasteClipboard = async () => {
     try {
       const text = await navigator.clipboard?.readText?.();
-      if (!text || !text.trim().startsWith("[")) {
+      const trimmed = text?.trim() ?? "";
+      if (!trimmed || (!trimmed.startsWith("{") && !trimmed.startsWith("["))) {
         setErrorMsg(
-          "Clipboard does not contain valid Miro items JSON. Please run the script in your Miro console first.",
+          "Clipboard does not contain a Miro export JSON. Use the bookmarklet to download the file, or copy it from the export card.",
         );
         return;
       }
-      await handleProcessCompanionText(text);
+      await handleProcessCompanionText(text!);
     } catch {
       setErrorMsg(
-        "Clipboard read was blocked by the browser. Paste the JSON into the box below and click Process.",
+        "Clipboard read was blocked by your browser. Drop the downloaded .json file above or paste it below.",
       );
     }
   };
@@ -117,6 +139,18 @@ export const MiroImportModal: React.FC<MiroImportModalProps> = ({
       return;
     }
     const text = new TextDecoder().decode(picked.bytes);
+    await handleProcessCompanionText(text);
+  };
+
+  const handleDropJson = async (e: React.DragEvent<HTMLDivElement>) => {
+    e.preventDefault();
+    e.stopPropagation();
+    setIsDraggingJson(false);
+    const file = e.dataTransfer.files?.[0];
+    if (!file) {
+      return;
+    }
+    const text = await file.text();
     await handleProcessCompanionText(text);
   };
 
@@ -138,11 +172,11 @@ export const MiroImportModal: React.FC<MiroImportModalProps> = ({
           <div className="firo-miro-modal__title-group">
             <h2 className="firo-miro-modal__title">
               <span>{boardName}</span>
-              <span className="firo-miro-modal__miro-badge">Miro Parity</span>
+              <span className="firo-miro-modal__miro-badge">Miro Import</span>
             </h2>
             <p className="firo-miro-modal__subtitle">
               {isEncryptedRtb
-                ? "Miro KMS backup detected. Complete import with full media and layout fidelity."
+                ? "Encrypted Miro backup detected. Pair it with a 1-click export from your Miro tab for exact images and layout."
                 : "Choose how to integrate the imported Miro content."}
             </p>
           </div>
@@ -161,81 +195,200 @@ export const MiroImportModal: React.FC<MiroImportModalProps> = ({
             <div className="firo-miro-modal__banner-error">{errorMsg}</div>
           )}
 
+          {/* Optional post-import report summary */}
+          {importReport && (
+            <div className="firo-miro-modal__report">
+              <div className="firo-miro-modal__report-title">
+                Import Report
+              </div>
+              <div className="firo-miro-modal__badges-grid">
+                <span className="firo-miro-modal__badge-pill">
+                  Media matched (SHA-256): {importReport.mediaMatchedByHash}
+                </span>
+                {importReport.mediaMatchedByIdOrName > 0 && (
+                  <span className="firo-miro-modal__badge-pill">
+                    Matched by ID/name: {importReport.mediaMatchedByIdOrName}
+                  </span>
+                )}
+                {importReport.mediaMatchedByHeuristic > 0 && (
+                  <span className="firo-miro-modal__badge-pill">
+                    Approximate match: {importReport.mediaMatchedByHeuristic}
+                  </span>
+                )}
+                {importReport.mediaUnmatched > 0 && (
+                  <span className="firo-miro-modal__badge-pill firo-miro-modal__badge-pill--warn">
+                    Unmatched placeholders: {importReport.mediaUnmatched}
+                  </span>
+                )}
+                {importReport.heicConverted > 0 && (
+                  <span className="firo-miro-modal__badge-pill">
+                    HEIC converted: {importReport.heicConverted}
+                  </span>
+                )}
+                {importReport.heicUnsupported > 0 && (
+                  <span className="firo-miro-modal__badge-pill firo-miro-modal__badge-pill--warn">
+                    HEIC unsupported: {importReport.heicUnsupported}
+                  </span>
+                )}
+                {importReport.documentPlaceholders > 0 && (
+                  <span className="firo-miro-modal__badge-pill">
+                    PDF placeholders: {importReport.documentPlaceholders}
+                  </span>
+                )}
+              </div>
+              {importReport.usedLegacyArrayFormat && (
+                <p className="firo-miro-modal__report-note">
+                  This JSON came from an older export without media SHA-256
+                  hashes. Re-export using the bookmarklet below for exact image
+                  matching.
+                </p>
+              )}
+            </div>
+          )}
+
           {/* Mode 1: KMS Encrypted RTB helper */}
           {isEncryptedRtb && (
             <>
               {rtbArchive && (
                 <div className="firo-miro-modal__banner-success">
                   <strong>
-                    ✓ Extracted {rtbArchive.mediaFiles.size} media assets
+                    Extracted {rtbArchive.mediaFiles.size} media assets
                   </strong>{" "}
-                  from archive.
+                  from the <code>.rtb</code> archive.
                 </div>
               )}
 
               <div className="firo-miro-modal__step">
                 <span className="firo-miro-modal__step-title">
-                  1. Run companion script in your Miro board
+                  1. One-click export from your Miro board
                 </span>
                 <p className="firo-miro-modal__step-desc">
-                  Open your Miro board, open Developer Tools (<code>F12</code>{" "}
-                  or <code>Cmd+Opt+I</code>) &rarr; <strong>Console</strong>,
-                  then paste and execute this script:
+                  Drag this button to your browser&apos;s bookmarks bar (works
+                  in Chrome, Safari, Firefox, and Edge). Then open your Miro
+                  board and click the bookmark to download{" "}
+                  <code>*-firo-miro.json</code> with exact media hashes.
                 </p>
-                <div className="firo-miro-modal__script-box">
-                  <code>{MIRO_COMPANION_EXPORT_SCRIPT}</code>
-                  <button
-                    type="button"
-                    className="firo-miro-modal__copy-btn"
-                    onClick={handleCopyScript}
+                <div className="firo-miro-modal__bookmarklet-row">
+                  <a
+                    href={MIRO_COMPANION_BOOKMARKLET_URL}
+                    draggable={true}
+                    className="firo-miro-modal__bookmarklet-btn"
+                    title="Drag to your bookmarks bar"
+                    onClick={(e) => {
+                      e.preventDefault();
+                      setBookmarkletHint(
+                        "Drag this button up to your bookmarks bar, then click it on your open Miro board tab.",
+                      );
+                    }}
                   >
-                    {copiedCmd ? "Copied!" : "Copy Script"}
-                  </button>
+                    Export to Firo
+                  </a>
+                  <span className="firo-miro-modal__bookmarklet-hint">
+                    &larr; Drag to bookmarks bar
+                  </span>
                 </div>
+                {bookmarkletHint && (
+                  <p className="firo-miro-modal__inline-note">
+                    {bookmarkletHint}
+                  </p>
+                )}
+
+                <details className="firo-miro-modal__details">
+                  <summary className="firo-miro-modal__details-summary">
+                    Prefer DevTools Console instead?
+                  </summary>
+                  <p className="firo-miro-modal__step-desc">
+                    Open Developer Tools on your Miro board tab &rarr;{" "}
+                    <strong>Console</strong>, paste the cross-browser snippet,
+                    and press Enter. It downloads the same{" "}
+                    <code>.json</code> file automatically.
+                  </p>
+                  <div className="firo-miro-modal__action-row">
+                    <button
+                      type="button"
+                      className="firo-miro-modal__secondary-btn"
+                      onClick={handleCopyScript}
+                    >
+                      {copiedCmd ? "Copied!" : "Copy cross-browser script"}
+                    </button>
+                  </div>
+                </details>
               </div>
 
               <div className="firo-miro-modal__step">
                 <span className="firo-miro-modal__step-title">
-                  2. Load companion items
+                  2. Drop the downloaded JSON file
                 </span>
-                <div className="firo-miro-modal__action-row">
-                  <button
-                    type="button"
-                    className="firo-miro-modal__primary-btn"
-                    disabled={isProcessing}
-                    onClick={handlePasteClipboard}
-                  >
+                <div
+                  className={`firo-miro-modal__dropzone ${
+                    isDraggingJson ? "firo-miro-modal__dropzone--active" : ""
+                  }`}
+                  onDragOver={(e) => {
+                    e.preventDefault();
+                    setIsDraggingJson(true);
+                  }}
+                  onDragLeave={() => setIsDraggingJson(false)}
+                  onDrop={handleDropJson}
+                >
+                  <p className="firo-miro-modal__dropzone-text">
                     {isProcessing
-                      ? "Processing..."
-                      : "Paste from Clipboard & Finish"}
-                  </button>
-                  <button
-                    type="button"
-                    className="firo-miro-modal__secondary-btn"
-                    disabled={isProcessing}
-                    onClick={handlePickFile}
-                  >
-                    Choose items.json File
-                  </button>
+                      ? "Processing Miro export..."
+                      : "Drag & drop your *-firo-miro.json file here"}
+                  </p>
+                  <div className="firo-miro-modal__action-row">
+                    <button
+                      type="button"
+                      className="firo-miro-modal__primary-btn"
+                      disabled={isProcessing}
+                      onClick={handlePickFile}
+                    >
+                      {isProcessing ? "Processing..." : "Choose .json File"}
+                    </button>
+                    <button
+                      type="button"
+                      className="firo-miro-modal__secondary-btn"
+                      disabled={isProcessing}
+                      onClick={handlePasteClipboard}
+                    >
+                      Paste from Clipboard
+                    </button>
+                  </div>
                 </div>
 
-                <textarea
-                  className="firo-miro-modal__textarea"
-                  placeholder="Or paste JSON items array directly here..."
-                  value={pastedJson}
-                  onChange={(e) => setPastedJson(e.target.value)}
-                />
-                {pastedJson.trim() && (
-                  <button
-                    type="button"
-                    className="firo-miro-modal__primary-btn"
-                    style={{ marginTop: 4 }}
-                    disabled={isProcessing}
-                    onClick={() => handleProcessCompanionText(pastedJson)}
-                  >
-                    {isProcessing ? "Processing..." : "Process Pasted JSON"}
-                  </button>
-                )}
+                <details className="firo-miro-modal__details">
+                  <summary className="firo-miro-modal__details-summary">
+                    Advanced options &amp; manual paste
+                  </summary>
+                  <label className="firo-miro-modal__checkbox-row">
+                    <input
+                      type="checkbox"
+                      checked={allowHeuristic}
+                      onChange={(e) => setAllowHeuristic(e.target.checked)}
+                    />
+                    <span>
+                      Allow approximate image matching (aspect-ratio fallback
+                      for older exports without SHA-256 hashes; may swap similar
+                      images)
+                    </span>
+                  </label>
+                  <textarea
+                    className="firo-miro-modal__textarea"
+                    placeholder="Or paste exported Miro JSON directly here..."
+                    value={pastedJson}
+                    onChange={(e) => setPastedJson(e.target.value)}
+                  />
+                  {pastedJson.trim() && (
+                    <button
+                      type="button"
+                      className="firo-miro-modal__primary-btn"
+                      style={{ marginTop: 6 }}
+                      disabled={isProcessing}
+                      onClick={() => handleProcessCompanionText(pastedJson)}
+                    >
+                      {isProcessing ? "Processing..." : "Process Pasted JSON"}
+                    </button>
+                  )}
+                </details>
               </div>
             </>
           )}
@@ -251,47 +404,47 @@ export const MiroImportModal: React.FC<MiroImportModalProps> = ({
                   <div className="firo-miro-modal__badges-grid">
                     {itemCounts.stickyNotes > 0 && (
                       <span className="firo-miro-modal__badge-pill">
-                        📝 {itemCounts.stickyNotes} Sticky Notes
+                        {itemCounts.stickyNotes} Sticky Notes
                       </span>
                     )}
                     {itemCounts.shapes > 0 && (
                       <span className="firo-miro-modal__badge-pill">
-                        🔷 {itemCounts.shapes} Shapes
+                        {itemCounts.shapes} Shapes
                       </span>
                     )}
                     {itemCounts.tables > 0 && (
                       <span className="firo-miro-modal__badge-pill">
-                        📊 {itemCounts.tables} Tables
+                        {itemCounts.tables} Tables
                       </span>
                     )}
                     {itemCounts.cards > 0 && (
                       <span className="firo-miro-modal__badge-pill">
-                        🗂️ {itemCounts.cards} Cards
+                        {itemCounts.cards} Cards
                       </span>
                     )}
                     {itemCounts.codeBlocks > 0 && (
                       <span className="firo-miro-modal__badge-pill">
-                        💻 {itemCounts.codeBlocks} Code Blocks
+                        {itemCounts.codeBlocks} Code Blocks
                       </span>
                     )}
                     {itemCounts.drawings > 0 && (
                       <span className="firo-miro-modal__badge-pill">
-                        ✏️ {itemCounts.drawings} Drawings
+                        {itemCounts.drawings} Drawings
                       </span>
                     )}
                     {itemCounts.connectors > 0 && (
                       <span className="firo-miro-modal__badge-pill">
-                        ➡️ {itemCounts.connectors} Connectors
+                        {itemCounts.connectors} Connectors
                       </span>
                     )}
                     {itemCounts.images > 0 && (
                       <span className="firo-miro-modal__badge-pill">
-                        🖼️ {itemCounts.images} Images
+                        {itemCounts.images} Images
                       </span>
                     )}
                     {itemCounts.frames > 0 && (
                       <span className="firo-miro-modal__badge-pill">
-                        🖼️ {itemCounts.frames} Frames
+                        {itemCounts.frames} Frames
                       </span>
                     )}
                   </div>

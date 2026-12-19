@@ -25,11 +25,13 @@ import type { FontFamilyValues } from "@firo/element/types";
 
 import { miroHtmlToProseMirror } from "./htmlToProseMirror";
 import { decodeHtmlEntities, miroHtmlToPlainText } from "./htmlToText";
+import { convertHeicToPng, isHeicBytes } from "./heicConvert";
 
 import type {
   MiroBoardMeta,
   MiroCaption,
   MiroConnectorEndpoint,
+  MiroImportReport,
   MiroItem,
   MiroResourceMeta,
   MiroTableCell,
@@ -281,23 +283,22 @@ export const sniffImageDimensions = (
 };
 
 const MIRO_COLOR_MAP: Readonly<Record<string, string>> = {
-  light_yellow: "#fff9b1",
-  yellow: "#fef445",
-  orange: "#fac52d",
+  // Sampled from Miro's modern sticky note & shape rendering
+  light_yellow: "#fff7a1",
+  yellow: "#ffdf5e",
+  orange: "#ffbb66",
   light_green: "#d5f692",
   green: "#8fd14f",
-  dark_green: "#0ca789",
+  dark_green: "#65e091",
   cyan: "#9bf0e9",
-  blue: "#2ea9ff",
-  dark_blue: "#1860ff",
-  violet: "#c5a5fe",
+  blue: "#6cc4ff",
+  dark_blue: "#8bd3f7",
+  violet: "#bea9f8",
   magenta: "#ea7ae5",
-  pink: "#ea94bb",
-  // light_pink sampled from Miro's own sticky rendering (modal gradient range
-  // #ffd2f2-#ffd8f4 on a real board, 2026-10-30); not an official spec hex.
-  light_pink: "#ffd5f3",
-  red: "#f24726",
-  gray: "#e6e6e6",
+  pink: "#f497c1",
+  light_pink: "#f8b3e0",
+  red: "#ff8787",
+  gray: "#eaecef",
   light_gray: "#f5f6f8",
   black: "#1a1a1a",
   white: "#ffffff",
@@ -733,12 +734,20 @@ export interface MiroConversionResult {
   assetsToPut: Map<string, ConvertedAsset>;
   warnings: string[];
   itemCounts?: MiroItemCounts;
+  importReport?: MiroImportReport;
 }
 
 export interface ConvertMiroOptions {
   boardMeta?: MiroBoardMeta;
   resources?: MiroResourceMeta[];
   mediaFiles?: ReadonlyMap<string, Uint8Array>;
+  /**
+   * Opt-in legacy fallback that guesses unmatched images by aspect ratio and
+   * chronological order. Disabled by default so images are never silently swapped.
+   */
+  allowHeuristicMediaMatch?: boolean;
+  /** True when the source JSON was a bare array rather than a v1 companion envelope. */
+  usedLegacyArrayFormat?: boolean;
 }
 
 export const convertMiroItemsToFiro = async (
@@ -751,6 +760,27 @@ export const convertMiroItemsToFiro = async (
     _isCard?: boolean;
   })[] = [];
   const assetsToPut = new Map<string, ConvertedAsset>();
+  const heicConvertCache = new Map<
+    string,
+    { bytes: Uint8Array; mimeType: string; hash: string } | null
+  >();
+  const importReport: MiroImportReport = {
+    totalItems: items.length,
+    mediaTotal: 0,
+    mediaMatchedByHash: 0,
+    mediaMatchedByIdOrName: 0,
+    mediaMatchedByHeuristic: 0,
+    mediaUnmatched: 0,
+    mediaUnmatchedIds: [],
+    heicTotal: 0,
+    heicConverted: 0,
+    heicUnsupported: 0,
+    documentPlaceholders: 0,
+    stubItemsByType: {},
+    usedLegacyArrayFormat: Boolean(options.usedLegacyArrayFormat),
+    warnings,
+  };
+  const allowHeuristic = options.allowHeuristicMediaMatch === true;
 
   const itemCounts: MiroItemCounts = {
     stickyNotes: 0,
@@ -1258,72 +1288,75 @@ export const convertMiroItemsToFiro = async (
     }
 
     // Pass B: Aspect Ratio + Chronological Percentile Matching
-    for (let idx = 0; idx < mediaItems.length; idx++) {
-      const mItem = mediaItems[idx];
-      if (correlatedMediaByItemId.has(mItem.id)) {
-        continue;
-      }
-      // If item had explicit mediaSha256, skip it (it was handled in Pass A)
-      if (
-        typeof mItem.item.mediaSha256 === "string" &&
-        mItem.item.mediaSha256.trim()
-      ) {
-        continue;
-      }
-      const geoKey = `${mItem.width.toFixed(1)}x${mItem.height.toFixed(1)}`;
-      if (mediaByGeometryKey.has(geoKey)) {
-        correlatedMediaByItemId.set(mItem.id, mediaByGeometryKey.get(geoKey)!);
-        continue;
-      }
-
-      const itemPercentile =
-        mediaItems.length > 1 ? idx / (mediaItems.length - 1) : 0;
-      const targetAr = mItem.aspectRatio;
-
-      let candidates = mediaMetadataList.filter((m) => {
-        if (!m.dimensions) {
-          return false;
+    // Strictly opt-in via allowHeuristicMediaMatch so images are never silently swapped.
+    if (allowHeuristic) {
+      for (let idx = 0; idx < mediaItems.length; idx++) {
+        const mItem = mediaItems[idx];
+        if (correlatedMediaByItemId.has(mItem.id)) {
+          continue;
         }
-        const diff = Math.abs(m.dimensions.aspectRatio - targetAr) / targetAr;
-        return diff < 0.015;
-      });
+        // If item had explicit mediaSha256, skip it (it was handled in Pass A)
+        if (
+          typeof mItem.item.mediaSha256 === "string" &&
+          mItem.item.mediaSha256.trim()
+        ) {
+          continue;
+        }
+        const geoKey = `${mItem.width.toFixed(1)}x${mItem.height.toFixed(1)}`;
+        if (mediaByGeometryKey.has(geoKey)) {
+          correlatedMediaByItemId.set(mItem.id, mediaByGeometryKey.get(geoKey)!);
+          continue;
+        }
 
-      if (candidates.length === 0) {
-        candidates = mediaMetadataList.filter((m) => {
+        const itemPercentile =
+          mediaItems.length > 1 ? idx / (mediaItems.length - 1) : 0;
+        const targetAr = mItem.aspectRatio;
+
+        let candidates = mediaMetadataList.filter((m) => {
           if (!m.dimensions) {
             return false;
           }
           const diff = Math.abs(m.dimensions.aspectRatio - targetAr) / targetAr;
-          return diff < 0.12;
+          return diff < 0.015;
         });
-      }
 
-      if (candidates.length === 1) {
-        const chosen = candidates[0].entry;
-        correlatedMediaByItemId.set(mItem.id, chosen);
-        usedMediaEntries.add(chosen);
-        mediaByGeometryKey.set(geoKey, chosen);
-      } else if (candidates.length > 1) {
-        const unused = candidates.filter((c) => !usedMediaEntries.has(c.entry));
-        const pool = unused.length > 0 ? unused : candidates;
-        let best = pool[0];
-        let bestDist = Infinity;
-        for (const cand of pool) {
-          const candIdx = mediaMetadataList.indexOf(cand);
-          const candPercentile =
-            mediaMetadataList.length > 1
-              ? candIdx / (mediaMetadataList.length - 1)
-              : 0;
-          const dist = Math.abs(candPercentile - itemPercentile);
-          if (dist < bestDist) {
-            bestDist = dist;
-            best = cand;
-          }
+        if (candidates.length === 0) {
+          candidates = mediaMetadataList.filter((m) => {
+            if (!m.dimensions) {
+              return false;
+            }
+            const diff = Math.abs(m.dimensions.aspectRatio - targetAr) / targetAr;
+            return diff < 0.12;
+          });
         }
-        const chosen = best.entry;
-        correlatedMediaByItemId.set(mItem.id, chosen);
-        usedMediaEntries.add(chosen);
-        mediaByGeometryKey.set(geoKey, chosen);
+
+        if (candidates.length === 1) {
+          const chosen = candidates[0].entry;
+          correlatedMediaByItemId.set(mItem.id, chosen);
+          usedMediaEntries.add(chosen);
+          mediaByGeometryKey.set(geoKey, chosen);
+        } else if (candidates.length > 1) {
+          const unused = candidates.filter((c) => !usedMediaEntries.has(c.entry));
+          const pool = unused.length > 0 ? unused : candidates;
+          let best = pool[0];
+          let bestDist = Infinity;
+          for (const cand of pool) {
+            const candIdx = mediaMetadataList.indexOf(cand);
+            const candPercentile =
+              mediaMetadataList.length > 1
+                ? candIdx / (mediaMetadataList.length - 1)
+                : 0;
+            const dist = Math.abs(candPercentile - itemPercentile);
+            if (dist < bestDist) {
+              bestDist = dist;
+              best = cand;
+            }
+          }
+          const chosen = best.entry;
+          correlatedMediaByItemId.set(mItem.id, chosen);
+          usedMediaEntries.add(chosen);
+          mediaByGeometryKey.set(geoKey, chosen);
+        }
       }
     }
   }
@@ -1375,11 +1408,16 @@ export const convertMiroItemsToFiro = async (
       frameId: enclosingFrameId,
       containerId: containerId ?? enclosingFrameId,
       boundElements: [],
-      opacity: item.style?.fillOpacity
-        ? Number(item.style.fillOpacity) * 100
-        : 100,
+      // Element-level opacity applies to fill, stroke, AND text in Firo.
+      // Miro's fillOpacity only affects the background fill color, so keep
+      // element opacity at 100 and pass fillOpacity to normalizeMiroColor.
+      opacity: 100,
       roughness: 0,
-      strokeWidth: item.style?.borderWidth ? Number(item.style.borderWidth) : 1,
+      strokeWidth:
+        item.style?.borderWidth != null &&
+        Number.isFinite(Number(item.style.borderWidth))
+          ? Number(item.style.borderWidth)
+          : 1,
       strokeStyle:
         item.style?.borderStyle === "dashed"
           ? "dashed"
@@ -1389,7 +1427,10 @@ export const convertMiroItemsToFiro = async (
       fillStyle: "solid",
       created: Date.now(),
       updated: Date.now(),
-      _miroIndex: i,
+      _miroIndex:
+        typeof item.exportIndex === "number" && Number.isFinite(item.exportIndex)
+          ? item.exportIndex
+          : i,
     };
 
     switch (item.type) {
@@ -1571,8 +1612,16 @@ export const convertMiroItemsToFiro = async (
           bounds.height,
         );
 
-        const bg = normalizeMiroColor(item.style?.fillColor, "transparent");
-        const stroke = normalizeMiroColor(item.style?.borderColor, "#1e1e1e");
+        const bg = normalizeMiroColor(
+          item.style?.fillColor,
+          "transparent",
+          item.style?.fillOpacity,
+        );
+        const stroke = normalizeMiroColor(
+          item.style?.borderColor,
+          "#1e1e1e",
+          item.style?.borderOpacity,
+        );
         const rawContent = item.data?.content ?? item.content;
         const contentText = miroHtmlToPlainText(rawContent);
         const richText = miroHtmlToProseMirror(rawContent);
@@ -1617,7 +1666,7 @@ export const convertMiroItemsToFiro = async (
             isPathALoop: true,
             backgroundColor: bg,
             strokeColor: stroke,
-            strokeWidth: Math.max(1, baseFields.strokeWidth),
+            strokeWidth: baseFields.strokeWidth,
             strokeStyle: baseFields.strokeStyle,
             roundness: null,
             groupIds: shapeGroupIds,
@@ -2490,10 +2539,12 @@ export const convertMiroItemsToFiro = async (
       case "document": {
         itemCounts.images++;
         itemCounts.total++;
+        importReport.mediaTotal++;
         let fileId: string | null = null;
         let status: "pending" | "saved" = "pending";
 
         let matchedMedia: { bytes: Uint8Array; ext: string } | undefined;
+        let matchKind: "hash" | "id" | "heuristic" | null = null;
 
         // A companion export can carry a SHA-256 from Miro image.getFile().
         // That byte identity survives copied boards with remapped item IDs.
@@ -2503,6 +2554,9 @@ export const convertMiroItemsToFiro = async (
             : "";
         if (mediaHash) {
           matchedMedia = mediaByHash.get(mediaHash);
+          if (matchedMedia) {
+            matchKind = "hash";
+          }
         }
 
         // 1. Check explicit resourceId
@@ -2515,6 +2569,9 @@ export const convertMiroItemsToFiro = async (
           mediaByResourceId.has(explicitResId)
         ) {
           matchedMedia = mediaByResourceId.get(explicitResId);
+          if (matchedMedia) {
+            matchKind = "id";
+          }
         }
 
         // 2. Check URL for /resources/<id> or /<15-22 digits> or filename
@@ -2542,6 +2599,9 @@ export const convertMiroItemsToFiro = async (
               matchedMedia = mediaByFilename.get(urlFileName);
             }
           }
+          if (matchedMedia) {
+            matchKind = "id";
+          }
         }
 
         // 3. Check item title against resource names and media filenames
@@ -2559,6 +2619,9 @@ export const convertMiroItemsToFiro = async (
           } else if (mediaByFilename.has(title)) {
             matchedMedia = mediaByFilename.get(title);
           }
+          if (matchedMedia) {
+            matchKind = "id";
+          }
         }
 
         // 4. Check item.id as resourceId
@@ -2569,6 +2632,9 @@ export const convertMiroItemsToFiro = async (
           mediaByResourceId.has(String(item.id))
         ) {
           matchedMedia = mediaByResourceId.get(String(item.id));
+          if (matchedMedia) {
+            matchKind = "id";
+          }
         }
 
         // 5. Check extra resource properties
@@ -2581,29 +2647,122 @@ export const convertMiroItemsToFiro = async (
           );
           if (extraResId && mediaByResourceId.has(extraResId)) {
             matchedMedia = mediaByResourceId.get(extraResId);
+            if (matchedMedia) {
+              matchKind = "id";
+            }
           }
         }
 
-        // 6. Check smart heuristic correlation (aspect ratio + chronological sequence)
+        // 6. Check correlated media (direct Pass A or opt-in Pass B heuristic)
         if (!matchedMedia && correlatedMediaByItemId.has(id)) {
           matchedMedia = correlatedMediaByItemId.get(id);
+          if (matchedMedia) {
+            matchKind = allowHeuristic ? "heuristic" : "id";
+          }
         }
 
         // Archive order is not an identity link. Keep unresolved media in its
         // original position without inserting a different image as a guess.
         if (!matchedMedia) {
+          importReport.mediaUnmatched++;
+          importReport.mediaUnmatchedIds.push(id);
           warnings.push(
             `Image not matched to an archive resource; kept as a pending placeholder (id: ${id})`,
           );
+        } else if (matchKind === "hash") {
+          importReport.mediaMatchedByHash++;
+        } else if (matchKind === "heuristic") {
+          importReport.mediaMatchedByHeuristic++;
+        } else {
+          importReport.mediaMatchedByIdOrName++;
+        }
+
+        // Render PDF / document items as crisp, legible placeholder cards.
+        const isPdfDocument =
+          item.type === "document" || matchedMedia?.ext === "pdf";
+        if (isPdfDocument) {
+          importReport.documentPlaceholders++;
+          const pdfResourceName =
+            options.resources?.find(
+              (r) => String(r.extension ?? "").toLowerCase() === "pdf",
+            )?.name ?? "";
+          const rawDocLabel = String(
+            item.title ??
+              item.data?.title ??
+              item.data?.name ??
+              pdfResourceName ??
+              "PDF Document",
+          ).trim();
+          const docLabel = rawDocLabel || "PDF Document";
+          const textId = `${id}_text`;
+          const headerHeight = Math.max(
+            48,
+            Math.min(180, Math.round(bounds.height * 0.08)),
+          );
+          const fontSize = Math.max(
+            24,
+            Math.min(72, Math.round(Math.min(bounds.width, bounds.height) * 0.045)),
+          );
+          elements.push({
+            ...baseFields,
+            ...bounds,
+            type: "rectangle",
+            backgroundColor: "#ffffff",
+            strokeColor: "#c9ced6",
+            strokeWidth: Math.max(2, Math.round(Math.min(bounds.width, bounds.height) * 0.002)),
+            roundness: { type: 3 },
+            boundElements: [{ id: textId, type: "text" }],
+          });
+          elements.push({
+            ...baseFields,
+            id: `${id}_header`,
+            x: bounds.x,
+            y: bounds.y,
+            width: bounds.width,
+            height: headerHeight,
+            angle: bounds.angle,
+            type: "rectangle",
+            backgroundColor: "#f0f2f5",
+            strokeColor: "#c9ced6",
+            strokeWidth: Math.max(2, Math.round(Math.min(bounds.width, bounds.height) * 0.002)),
+            roundness: null,
+            boundElements: [],
+          });
+          elements.push({
+            ...baseFields,
+            id: textId,
+            x: bounds.x,
+            y: bounds.y,
+            width: bounds.width,
+            height: bounds.height,
+            angle: bounds.angle,
+            type: "text",
+            text: `PDF Document\n${docLabel}`,
+            richText: miroHtmlToProseMirror(
+              `<p><strong>PDF Document</strong></p><p>${docLabel}</p>`,
+            ),
+            fontSize,
+            fontFamily: DEFAULT_FONT_FAMILY,
+            textAlign: "center",
+            verticalAlign: "middle",
+            backgroundColor: "transparent",
+            strokeColor: "#1a1a1a",
+            containerId: id,
+            autoResize: false,
+            lineHeight: 1.25,
+          });
+          break;
         }
 
         if (matchedMedia) {
-          const buffer = matchedMedia.bytes.buffer.slice(
+          const origBuffer = matchedMedia.bytes.buffer.slice(
             matchedMedia.bytes.byteOffset,
             matchedMedia.bytes.byteOffset + matchedMedia.bytes.byteLength,
           ) as ArrayBuffer;
-          const hash = await hashBytes(buffer);
-          const mimeType =
+          const origHash = await hashBytes(origBuffer);
+          let finalBytes = matchedMedia.bytes;
+          let finalHash = origHash;
+          let mimeType =
             matchedMedia.ext === "jpg" || matchedMedia.ext === "jpeg"
               ? "image/jpeg"
               : matchedMedia.ext === "svg"
@@ -2614,16 +2773,48 @@ export const convertMiroItemsToFiro = async (
               ? "image/gif"
               : matchedMedia.ext === "heic"
               ? "image/heic"
-              : matchedMedia.ext === "pdf"
-              ? "application/pdf"
               : "image/png";
 
-          assetsToPut.set(hash, {
-            hash,
-            bytes: matchedMedia.bytes,
+          if (isHeicBytes(matchedMedia.bytes, matchedMedia.ext)) {
+            importReport.heicTotal++;
+            let cached = heicConvertCache.get(origHash);
+            if (cached === undefined) {
+              const converted = await convertHeicToPng(matchedMedia.bytes);
+              if (converted.ok) {
+                const cBuf = converted.bytes.buffer.slice(
+                  converted.bytes.byteOffset,
+                  converted.bytes.byteOffset + converted.bytes.byteLength,
+                ) as ArrayBuffer;
+                cached = {
+                  bytes: converted.bytes,
+                  mimeType: converted.mimeType,
+                  hash: await hashBytes(cBuf),
+                };
+                heicConvertCache.set(origHash, cached);
+              } else {
+                cached = null;
+                heicConvertCache.set(origHash, null);
+                warnings.push(
+                  `HEIC image could not be converted in this browser (id: ${id}): ${converted.detail}`,
+                );
+              }
+            }
+            if (cached) {
+              finalBytes = cached.bytes;
+              mimeType = cached.mimeType;
+              finalHash = cached.hash;
+              importReport.heicConverted++;
+            } else {
+              importReport.heicUnsupported++;
+            }
+          }
+
+          assetsToPut.set(finalHash, {
+            hash: finalHash,
+            bytes: finalBytes,
             mimeType,
           });
-          fileId = hash;
+          fileId = finalHash;
           status = "saved";
         }
 
@@ -2929,17 +3120,18 @@ export const convertMiroItemsToFiro = async (
 
   // --------------------------------------------------------------------------
   // Pass 5: Z-Order sorting
-  // Stratified rendering layers:
-  // - Outer frames / sections (background, depth 0)
-  // - Nested frames / sections (depth 1, 2, ...)
-  // - Shapes & closed polygon loops (layer 10)
-  // - Images (layer 20)
-  // - Cards (layer 25)
-  // - Stickies (layer 30)
-  // - Freehand drawings (layer 35)
-  // - Standalone text (layer 40)
-  // - Connectors, lines, and their bound labels (layer 50)
-  // Elements on the same layer retain their natural relative order from the Miro export.
+  // miro.board.get() returns items interleaved by internal type/ID rather than
+  // visual z-order (e.g. Banana Bread images appear at indices 86-88 while the
+  // white background shape appears around 170-180, and Big Idea's green BI pill
+  // appears at 176 before the white box at 178).
+  //
+  // Stratified layers + area sorting inside shapes ensure:
+  // - Frames render first (outermost first by nesting depth)
+  // - Shapes render largest-area-first so background cards NEVER hide nested
+  //   shapes/pills/badges sitting inside them
+  // - Images render above background shapes (so photos/stickers stay visible)
+  // - Stickies, drawings, standalone text, and connectors render above them
+  // - Bound labels & polygon companions stay immediately after their container
   // --------------------------------------------------------------------------
   const getLayerRank = (el: Record<string, unknown>): number => {
     if (el.type === "frame") {
@@ -2974,10 +3166,26 @@ export const convertMiroItemsToFiro = async (
     return 35;
   };
 
+  const getArea = (el: Record<string, unknown>): number => {
+    const w = typeof el.width === "number" ? el.width : 0;
+    const h = typeof el.height === "number" ? el.height : 0;
+    return w * h;
+  };
+
+  const getSubOrder = (el: Record<string, unknown>): number => {
+    const id = String(el.id ?? "");
+    if (id.endsWith("_polygon")) {
+      return 1;
+    }
+    if (id.endsWith("_text") && el.containerId) {
+      return 2;
+    }
+    return 0;
+  };
+
   elements.sort((a, b) => {
     const rankA = getLayerRank(a);
     const rankB = getLayerRank(b);
-
     if (rankA !== rankB) {
       return rankA - rankB;
     }
@@ -2991,10 +3199,24 @@ export const convertMiroItemsToFiro = async (
       }
     }
 
-    // Preserve original Miro file index for stable ordering
+    // When both are shapes, order largest area first so background cards
+    // never cover smaller nested shapes/badges (e.g. the Big Idea BI pill).
+    if (rankA === 10 && rankB === 10) {
+      const areaDiff = getArea(b) - getArea(a);
+      if (Math.abs(areaDiff) > 1) {
+        return areaDiff;
+      }
+    }
+
+    // Preserve Miro export order within the same layer
     const idxA = a._miroIndex ?? 0;
     const idxB = b._miroIndex ?? 0;
-    return idxA - idxB;
+    if (idxA !== idxB) {
+      return idxA - idxB;
+    }
+
+    // Keep container -> companion polygon -> bound text in exact order
+    return getSubOrder(a) - getSubOrder(b);
   });
 
   // Clean up internal _miroIndex and _isCard properties
@@ -3063,5 +3285,6 @@ export const convertMiroItemsToFiro = async (
     assetsToPut,
     warnings,
     itemCounts,
+    importReport,
   };
 };

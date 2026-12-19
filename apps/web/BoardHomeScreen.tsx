@@ -255,7 +255,10 @@ export const BoardHomeScreen: React.FC = () => {
     open((await createBlankBoard()).id);
   };
 
-  const handleFinishMiroImport = async (jsonText: string) => {
+  const handleFinishMiroImport = async (
+    jsonText: string,
+    opts?: { allowHeuristicMediaMatch?: boolean },
+  ) => {
     const { id, mutation } = mintBoardId();
     const doc = createFiroDoc();
     doc.commit([mutation]);
@@ -266,6 +269,7 @@ export const BoardHomeScreen: React.FC = () => {
         await putAsset(hash, data as never, undefined);
       },
       miroRtbArchive: archiveToUse,
+      allowHeuristicMediaMatch: opts?.allowHeuristicMediaMatch,
       force: true,
     });
 

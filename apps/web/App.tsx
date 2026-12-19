@@ -4882,23 +4882,42 @@ const ExcalidrawWrapper = () => {
             rtbArchive={miroPendingImport.rtbArchive}
             fileInfo={miroPendingImport.fileInfo}
             itemCounts={miroPendingImport.itemCounts}
-            onCompanionFinish={async (jsonText) => {
+            onCompanionFinish={async (jsonText, opts) => {
               const doc = boardDoc();
               const result = await importBoardFile(doc, jsonText, {
                 putAsset: async (hash, data) => {
                   await putAsset(hash, data as never, undefined);
                 },
                 miroRtbArchive: miroPendingImport.rtbArchive ?? undefined,
+                allowHeuristicMediaMatch: opts?.allowHeuristicMediaMatch,
                 force: true,
               });
               if (result.ok) {
                 if (result.assets && result.assets.size > 0) {
                   await ingestImportedAssets(result.assets);
                 }
+                const report = result.importReport;
+                const extra = report
+                  ? [
+                      report.mediaUnmatched > 0
+                        ? `${report.mediaUnmatched} unmatched image(s)`
+                        : "",
+                      report.heicConverted > 0
+                        ? `${report.heicConverted} HEIC converted`
+                        : "",
+                      report.heicUnsupported > 0
+                        ? `${report.heicUnsupported} HEIC unsupported`
+                        : "",
+                    ]
+                      .filter(Boolean)
+                      .join(", ")
+                  : "";
                 excalidrawAPI?.setToast({
-                  message: `Miro board imported successfully (${result.elements} elements)!`,
+                  message: `Miro board imported (${result.elements} elements${
+                    extra ? ` — ${extra}` : ""
+                  })!`,
                   closable: true,
-                  duration: 5000,
+                  duration: extra ? 7000 : 5000,
                 });
                 setMiroPendingImport(null);
               } else {
