@@ -108,17 +108,16 @@ export const getAdaptiveGridParameters = (
   const minorScreen = minorGridSize * zoomValue;
   const majorScreen = majorGridSize * zoomValue;
 
-  const fadeStart = 10;
-  const fadeEnd = 30;
+  const fadeStart = 6;
+  const fadeEnd = 28;
 
   const t = Math.max(
     0,
     Math.min(1, (minorScreen - fadeStart) / (fadeEnd - fadeStart)),
   );
-  // Quadratic ease-out: reaches 0 at fadeStart for pop-free tier transitions,
-  // maintains healthy visibility through intermediate zooms (e.g. at <20% zoom),
-  // and smoothly levels off to 1.0 at fadeEnd with zero derivative.
-  const minorAlpha = t * (2 - t);
+  // Cubic smoothstep: zero derivative at BOTH t = 0 and t = 1 so emerging
+  // and fading sub-tiers transition seamlessly without popping.
+  const minorAlpha = t * t * (3 - 2 * t);
 
   return {
     majorGridSize,
@@ -167,8 +166,8 @@ export const strokeGrid = (
   context.save();
 
   if (gridType === "dots") {
-    const majorDotRadius = 1.25 / zoom.value;
-    const minorDotRadius = 0.85 / zoom.value;
+    const majorDotRadius = 1.5 / zoom.value;
+    const minorDotRadius = (0.5 + 0.7 * minorAlpha) / zoom.value;
     context.fillStyle = GridDotColor[theme];
 
     // 1. Major dots
@@ -384,7 +383,7 @@ export const strokeGrid = (
   };
 
   // 1. Major grid lines (solid)
-  context.globalAlpha = 1.0;
+  context.globalAlpha = 0.75;
   context.setLineDash([]);
   context.strokeStyle = GridLineColor[theme].bold;
 
@@ -394,7 +393,7 @@ export const strokeGrid = (
     x < offsetMajorX + width + majorGridSize * 2;
     x += majorGridSize
   ) {
-    const { position, lineWidth } = snap(x, 1.5);
+    const { position, lineWidth } = snap(x, 1);
     context.lineWidth = lineWidth;
     context.beginPath();
     context.moveTo(position, offsetMajorY - majorGridSize);
@@ -411,7 +410,7 @@ export const strokeGrid = (
     y < offsetMajorY + height + majorGridSize * 2;
     y += majorGridSize
   ) {
-    const { position, lineWidth } = snap(y, 1.5);
+    const { position, lineWidth } = snap(y, 1);
     context.lineWidth = lineWidth;
     context.beginPath();
     context.moveTo(offsetMajorX - majorGridSize, position);
@@ -422,9 +421,16 @@ export const strokeGrid = (
     context.stroke();
   }
 
-  // 2. Minor grid lines (dashed, with continuous alpha)
-  if (minorAlpha > 0.01) {
-    context.globalAlpha = minorAlpha;
+  // 2. Minor grid lines (dashed, with spacious cubic-smoothstep fade)
+  // Keep line grid clean and breathable: hide sub-lines below 18px on screen
+  // instead of turning into cramped graph paper at low zoom.
+  const lineMinorT = Math.max(
+    0,
+    Math.min(1, (minorGridSize * zoom.value - 18) / (30 - 18)),
+  );
+  const lineMinorAlpha = lineMinorT * lineMinorT * (3 - 2 * lineMinorT);
+  if (lineMinorAlpha > 0.01) {
+    context.globalAlpha = lineMinorAlpha * 0.75;
     context.strokeStyle = GridLineColor[theme].regular;
 
     // Minor vertical lines

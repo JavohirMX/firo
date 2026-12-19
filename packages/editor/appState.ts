@@ -122,7 +122,7 @@ export const getDefaultAppState = (): Omit<
     editingFrame: null,
     elementsToHighlight: null,
     toast: null,
-    viewBackgroundColor: "#f2f2f2",
+    viewBackgroundColor: "#e4e7ec",
     zenModeEnabled: false,
     zoom: {
       value: 1 as NormalizedZoomValue,

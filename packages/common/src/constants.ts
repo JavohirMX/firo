@@ -219,7 +219,7 @@ export const THEME = {
 export const DARK_THEME_FILTER = "invert(93%) hue-rotate(180deg)";
 
 export const FRAME_STYLE = {
-  strokeColor: "#d5d5d8" as ExcalidrawElement["strokeColor"],
+  strokeColor: "#c2c7d0" as ExcalidrawElement["strokeColor"],
   strokeWidth: 1.5 as ExcalidrawElement["strokeWidth"],
   strokeStyle: "solid" as ExcalidrawElement["strokeStyle"],
   fillStyle: "solid" as ExcalidrawElement["fillStyle"],
