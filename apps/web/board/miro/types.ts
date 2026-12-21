@@ -186,6 +186,7 @@ export interface MiroImportReport {
   heicConverted: number;
   heicUnsupported: number;
   documentPlaceholders: number;
+  docsImported?: number;
   stubItemsByType: Record<string, number>;
   usedLegacyArrayFormat: boolean;
   warnings: string[];

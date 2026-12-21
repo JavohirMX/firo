@@ -60,6 +60,16 @@ export interface SnapshotRecord {
   updated_at: number;
 }
 
+export interface MiroConnectionRecord {
+  user_id: string;
+  miro_user_id: string | null;
+  miro_user_name: string | null;
+  access_token_enc: string;
+  refresh_token_enc: string | null;
+  expires_at: number | null;
+  updated_at: number;
+}
+
 export const SCHEMA_SQL = `
 PRAGMA foreign_keys = ON;
 
@@ -119,6 +129,16 @@ CREATE TABLE IF NOT EXISTS snapshots (
   board_id TEXT PRIMARY KEY REFERENCES boards(id) ON DELETE CASCADE,
   snapshot_bytes BLOB NOT NULL,
   last_update_id INTEGER NOT NULL,
+  updated_at INTEGER NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS miro_connections (
+  user_id TEXT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+  miro_user_id TEXT,
+  miro_user_name TEXT,
+  access_token_enc TEXT NOT NULL,
+  refresh_token_enc TEXT,
+  expires_at INTEGER,
   updated_at INTEGER NOT NULL
 );
 

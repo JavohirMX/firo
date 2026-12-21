@@ -16,6 +16,7 @@ import {
   verifyPassword,
 } from "../auth/crypto.js";
 import { createShareProof } from "../auth/shareProof.js";
+import { handleMiroRoutes } from "../miro/httpHandlers.js";
 
 import { parseRequestUrl } from "./requestUrl.js";
 
@@ -35,7 +36,7 @@ function sendJson(
   res: http.ServerResponse,
   statusCode: number,
   data: unknown,
-  headers: Record<string, string> = {},
+  headers: Record<string, string | string[]> = {},
 ): void {
   const json = JSON.stringify(data);
   res.writeHead(statusCode, {
@@ -621,6 +622,27 @@ export function createHttpHandler(
       }
 
       sendJson(res, 200, { proof: createShareProof(share) });
+      return;
+    }
+
+    // Miro OAuth & REST API v2 import routes
+    const handledMiro = await handleMiroRoutes(
+      req,
+      res,
+      pathname,
+      method,
+      parsedUrl.searchParams,
+      {
+        storage,
+        config,
+        authRateLimiter,
+        authenticateUser: (r) => authenticateUser(r, storage),
+        sendJson,
+        readJsonBody,
+        getClientIp,
+      },
+    );
+    if (handledMiro) {
       return;
     }
 

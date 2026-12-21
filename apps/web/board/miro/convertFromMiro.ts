@@ -24,6 +24,7 @@ import { hashBytes } from "@firo/doc";
 import type { FontFamilyValues } from "@firo/element/types";
 
 import { miroHtmlToProseMirror } from "./htmlToProseMirror";
+import { miroMarkdownToProseMirror } from "./markdownToProseMirror";
 import { decodeHtmlEntities, miroHtmlToPlainText } from "./htmlToText";
 import { convertHeicToPng, isHeicBytes } from "./heicConvert";
 
@@ -778,6 +779,7 @@ export const convertMiroItemsToFiro = async (
     heicConverted: 0,
     heicUnsupported: 0,
     documentPlaceholders: 0,
+    docsImported: 0,
     stubItemsByType: {},
     usedLegacyArrayFormat: Boolean(options.usedLegacyArrayFormat),
     warnings,
@@ -3124,6 +3126,75 @@ export const convertMiroItemsToFiro = async (
         warnings.push(
           `Converted embed "${id}" (${embedUrl}) to linked placeholder rectangle.`,
         );
+        break;
+      }
+
+      case "doc_format": {
+        // Native Miro Doc widget fetched via REST API v2 GET /v2/boards/{id}/docs/{itemId}
+        itemCounts.total++;
+        importReport.docsImported = (importReport.docsImported ?? 0) + 1;
+        const rawDocContent = String(item.data?.content ?? item.content ?? "");
+        const contentType = String(item.data?.contentType ?? "markdown").toLowerCase();
+        const convertedDoc =
+          contentType === "html"
+            ? {
+                plainText: miroHtmlToPlainText(rawDocContent),
+                doc: miroHtmlToProseMirror(rawDocContent),
+              }
+            : miroMarkdownToProseMirror(rawDocContent);
+
+        const docTextId = `${id}_text`;
+        const padX = Math.max(24, Math.min(80, Math.round(bounds.width * 0.04)));
+        const padY = Math.max(24, Math.min(80, Math.round(bounds.height * 0.03)));
+        const textWidth = Math.max(40, bounds.width - padX * 2);
+        const fontSize = Math.max(
+          14,
+          Math.min(28, Math.round(bounds.width / 42)),
+        );
+
+        elements.push({
+          ...baseFields,
+          ...bounds,
+          type: "rectangle",
+          backgroundColor: "#ffffff",
+          strokeColor: "#d0d4dc",
+          strokeWidth: 2,
+          strokeStyle: "solid",
+          roundness: { type: 3 },
+          boundElements: convertedDoc.plainText
+            ? [{ id: docTextId, type: "text" }]
+            : [],
+        });
+
+        if (convertedDoc.plainText) {
+          const docFont = getFontString({
+            fontSize,
+            fontFamily: FONT_FAMILY["Open Sans"],
+          });
+          const wrapped = wrapText(convertedDoc.plainText, docFont, textWidth);
+          const metrics = measureText(wrapped, docFont, 1.35 as any);
+          elements.push({
+            ...baseFields,
+            id: docTextId,
+            x: bounds.x + padX,
+            y: bounds.y + padY,
+            width: textWidth,
+            height: Math.max(metrics.height, fontSize * 1.5),
+            angle: bounds.angle,
+            type: "text",
+            text: wrapped,
+            richText: convertedDoc.doc,
+            fontSize,
+            fontFamily: FONT_FAMILY["Open Sans"],
+            textAlign: "left",
+            verticalAlign: "top",
+            backgroundColor: "transparent",
+            strokeColor: "#1a1a1a",
+            containerId: id,
+            autoResize: false,
+            lineHeight: 1.35,
+          });
+        }
         break;
       }
 

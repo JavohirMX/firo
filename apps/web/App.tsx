@@ -4924,6 +4924,45 @@ const ExcalidrawWrapper = () => {
                 throw new Error(result.detail);
               }
             }}
+            onOAuthImport={async (payload) => {
+              const doc = boardDoc();
+              const result = await importBoardFile(
+                doc,
+                JSON.stringify({
+                  format: "firo-miro-companion",
+                  version: 1,
+                  boardTitle: payload.boardMeta?.name,
+                  items: payload.items,
+                }),
+                {
+                  putAsset: async (hash, data) => {
+                    await putAsset(hash, data as never, undefined);
+                  },
+                  miroRtbArchive: {
+                    board: payload.boardMeta,
+                    mediaFiles: payload.mediaFiles,
+                    isEncrypted: false,
+                  },
+                  force: true,
+                },
+              );
+              if (result.ok) {
+                if (result.assets && result.assets.size > 0) {
+                  await ingestImportedAssets(result.assets);
+                }
+                const docsCount = result.importReport?.docsImported ?? 0;
+                excalidrawAPI?.setToast({
+                  message: `Miro board imported (${result.elements} elements${
+                    docsCount > 0 ? `, ${docsCount} Miro Doc(s)` : ""
+                  })!`,
+                  closable: true,
+                  duration: 5000,
+                });
+                setMiroPendingImport(null);
+              } else {
+                throw new Error(result.detail);
+              }
+            }}
             onInsert={async () => {
               if (!miroPendingImport.bytes) {
                 return;

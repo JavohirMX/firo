@@ -2031,5 +2031,30 @@ describe("Miro conversion", () => {
       expect(String(label?.text)).toContain("Specs.pdf");
       expect(importReport?.documentPlaceholders).toBe(1);
     });
+
+    it("converts REST API doc_format Markdown items into rich-text document cards", async () => {
+      const { board, importReport } = await convertMiroItemsToFiro([
+        {
+          id: "doc-format-1",
+          type: "doc_format",
+          x: 1000,
+          y: 2000,
+          width: 1200,
+          height: 1600,
+          data: {
+            contentType: "markdown",
+            content: "# About Home ECG Devices\n\n- **Key point** one",
+          },
+        },
+      ]);
+      const card = board.elements.find((e) => e.id === "doc-format-1");
+      const body = board.elements.find((e) => e.id === "doc-format-1_text");
+      expect(card?.type).toBe("rectangle");
+      expect(card?.backgroundColor).toBe("#ffffff");
+      expect(body?.type).toBe("text");
+      expect(String(body?.text)).toContain("About Home ECG Devices");
+      expect(String(body?.text)).toContain("Key point");
+      expect(importReport?.docsImported).toBe(1);
+    });
   });
 });

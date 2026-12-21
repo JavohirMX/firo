@@ -585,6 +585,45 @@ export const BoardHomeScreen: React.FC = () => {
           onClose={() => setMiroModalArchive(null)}
           rtbArchive={miroModalArchive}
           onCompanionFinish={handleFinishMiroImport}
+          onOAuthImport={async (payload) => {
+            const { id, mutation } = mintBoardId();
+            const doc = createFiroDoc();
+            doc.commit([mutation]);
+            const result = await importBoardFile(
+              doc,
+              JSON.stringify({
+                format: "firo-miro-companion",
+                version: 1,
+                boardTitle: payload.boardMeta?.name,
+                items: payload.items,
+              }),
+              {
+                putAsset: async (hash, data) => {
+                  await putAsset(hash, data as never, undefined);
+                },
+                miroRtbArchive: {
+                  board: payload.boardMeta,
+                  mediaFiles: payload.mediaFiles,
+                  isEncrypted: false,
+                },
+                force: true,
+              },
+            );
+            if (!result.ok) {
+              throw new Error(`Import failed: ${result.detail}`);
+            }
+            const read = doc.read();
+            const boardName =
+              payload.boardMeta?.name || "Imported Miro Board";
+            await createBoard({
+              id,
+              name: boardName,
+              payload: JSON.stringify(serializeBoard(read)),
+            });
+            cachedMiroRtbArchive = null;
+            setMiroModalArchive(null);
+            open(id);
+          }}
         />
       )}
     </div>

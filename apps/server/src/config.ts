@@ -27,6 +27,18 @@ export interface ServerConfig {
    * ws default (100 MiB) in effect.
    */
   wsMaxPayloadBytes: number | undefined;
+  /** Optional Miro OAuth app settings for 1-click board & Doc import. */
+  miroClientId: string | undefined;
+  miroClientSecret: string | undefined;
+  miroRedirectUri: string | undefined;
+  /** Secret used for AES-256-GCM encryption of Miro OAuth tokens at rest. */
+  miroTokenSecret: string | undefined;
+}
+
+export function isMiroOAuthConfigured(config: ServerConfig): boolean {
+  return Boolean(
+    config.miroClientId && config.miroClientSecret && config.miroRedirectUri,
+  );
 }
 
 const parseMaxPayloadBytes = (raw: string | undefined): number | undefined => {
@@ -99,5 +111,14 @@ export function loadConfig(
     wsMaxPayloadBytes:
       overrides.wsMaxPayloadBytes ??
       parseMaxPayloadBytes(process.env.FIRO_WS_MAX_PAYLOAD),
+    miroClientId:
+      overrides.miroClientId ?? (process.env.MIRO_CLIENT_ID || undefined),
+    miroClientSecret:
+      overrides.miroClientSecret ??
+      (process.env.MIRO_CLIENT_SECRET || undefined),
+    miroRedirectUri:
+      overrides.miroRedirectUri ?? (process.env.MIRO_REDIRECT_URI || undefined),
+    miroTokenSecret:
+      overrides.miroTokenSecret ?? (process.env.FIRO_TOKEN_SECRET || undefined),
   };
 }
