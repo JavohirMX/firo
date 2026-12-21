@@ -267,19 +267,16 @@ describe("Miro conversion", () => {
 
       const { board, warnings } = await convertMiroItemsToFiro(miroItems);
 
-      expect(board.elements.length).toBe(2);
-      const rect = board.elements.find((el) => el.type === "rectangle");
-      const label = board.elements.find((el) => el.type === "text");
-      expect(rect).toBeDefined();
-      expect(rect?.link).toBe("https://example.com/article/123");
-      expect(rect?.x).toBe(400 - 160);
-      expect(rect?.y).toBe(300 - 90);
-      expect(label).toBeDefined();
-      expect(label?.text).toBe("example.com");
-      expect(label?.containerId).toBe("embed_1");
-      expect(
-        warnings.some((w) => w.includes("linked placeholder rectangle")),
-      ).toBe(true);
+      expect(board.elements.length).toBe(1);
+      const card = board.elements[0];
+      expect(card.type).toBe("linkcard");
+      expect(card.url).toBe("https://example.com/article/123");
+      expect(card.hostname).toBe("example.com");
+      expect(card.title).toBe("example.com");
+      expect(card.link).toBe("https://example.com/article/123");
+      expect(card.x).toBe(400 - 160);
+      expect(card.y).toBe(300 - 90);
+      expect(warnings.some((w) => w.includes("native linkcard"))).toBe(true);
     });
 
     it("drops unsupported item types with a warning naming the type", async () => {
@@ -1890,15 +1887,9 @@ describe("Miro conversion", () => {
 
       const { board } = await convertMiroItemsToFiro(miroItems);
       const card = board.elements.find((e) => e.id === "embed-1");
-      const text = board.elements.find((e) => e.id === "embed-1_text");
-
-      expect(card?.type).toBe("rectangle");
-      expect(card?.backgroundColor).toBe("#ffffff");
-      expect(card?.strokeStyle).toBe("solid");
-      expect(card?.strokeColor).toBe("#d0d7de");
-
-      expect(text?.type).toBe("text");
-      expect(text?.text).toBe("C26 Final Challenge Health Pediatric ECG 1");
+      expect(card?.type).toBe("linkcard");
+      expect(card?.hostname).toBe("icloud.com");
+      expect(card?.title).toBe("C26 Final Challenge Health Pediatric ECG 1");
     });
 
     it("keeps unmatched images as pending placeholders by default without aspect-ratio guessing", async () => {
@@ -2055,6 +2046,129 @@ describe("Miro conversion", () => {
       expect(String(body?.text)).toContain("About Home ECG Devices");
       expect(String(body?.text)).toContain("Key point");
       expect(importReport?.docsImported).toBe(1);
+    });
+
+    it("keeps single-ended connectors anchored along snapTo instead of shooting to (0, 0)", async () => {
+      const { board } = await convertMiroItemsToFiro([
+        {
+          id: "tbl-1",
+          type: "table",
+          x: 2000,
+          y: 3000,
+          width: 1000,
+          height: 800,
+        },
+        {
+          id: "conn-dangling",
+          type: "connector",
+          start: { item: "tbl-1", position: { x: 0.5, y: 1 }, snapTo: "bottom" },
+          end: undefined,
+          x: undefined,
+          y: undefined,
+          width: 40,
+          height: 120,
+          style: { strokeColor: "#333333", strokeWidth: 16 },
+        },
+      ]);
+      const arrow = board.elements.find((e) => e.id === "conn-dangling") as
+        | { x: number; y: number; points: [number, number][] }
+        | undefined;
+      expect(arrow).toBeDefined();
+      expect(arrow!.y).toBe(3400);
+      expect(arrow!.points[arrow!.points.length - 1]).toEqual([0, 120]);
+    });
+
+    it("emits a single atomic linkcard for large Miro embeds", async () => {
+      const { board } = await convertMiroItemsToFiro([
+        {
+          id: "embed-large",
+          type: "embed",
+          x: 0,
+          y: 0,
+          width: 1425,
+          height: 1146,
+          url: "https://scholar.google.com/citations?hl=en&user=-kt8T0QAAAAJ",
+        },
+      ]);
+      expect(board.elements.length).toBe(1);
+      const card = board.elements[0];
+      expect(card.type).toBe("linkcard");
+      expect(card.hostname).toBe("scholar.google.com");
+      expect(card.width).toBe(1425);
+      expect(card.height).toBe(1146);
+    });
+
+    it("promotes unsupported stubs and tables from DOM-captured docs and tables", async () => {
+      const { board, importReport, warnings } = await convertMiroItemsToFiro(
+        [
+          {
+            id: "doc-1",
+            type: "unsupported",
+            x: 100,
+            y: 200,
+            width: 800,
+            height: 1000,
+          },
+          {
+            id: "tbl-1",
+            type: "table",
+            x: 1200,
+            y: 200,
+            width: 600,
+            height: 300,
+          },
+        ],
+        {
+          capturedDocs: [
+            {
+              widgetId: "doc-1",
+              title: "Architecture",
+              html: "<h1>Architecture</h1><p>Full body text</p>",
+              plainText: "Architecture Full body text",
+              source: "dom",
+            },
+            {
+              id: "extra-doc",
+              title: "Unlinked Note",
+              html: "<p>Captured without ID</p>",
+              plainText: "Captured without ID",
+              source: "dom",
+            },
+          ],
+          capturedTables: [
+            {
+              widgetId: "tbl-1",
+              rows: [
+                ["Item", "Owner"],
+                ["Export", "Alex"],
+              ],
+              headerRow: true,
+              source: "dom",
+            },
+          ],
+        },
+      );
+
+      expect(importReport?.docsImported).toBe(2);
+      const docText = board.elements.find((e) => e.id === "doc-1_text") as
+        | { text?: string; richText?: unknown }
+        | undefined;
+      expect(docText?.text).toContain("Architecture");
+      expect(docText?.text).toContain("Full body text");
+      expect(docText?.richText).toBeDefined();
+
+      const extraDocText = board.elements.find(
+        (e) => e.id === "extra-doc_text",
+      ) as { text?: string } | undefined;
+      expect(extraDocText?.text).toContain("Captured without ID");
+
+      const tableTexts = board.elements
+        .filter((e) => e.type === "text" && String(e.id).startsWith("tbl-1"))
+        .map((e) => String(e.text));
+      expect(tableTexts).toEqual(
+        expect.arrayContaining(["Item", "Owner", "Export", "Alex"]),
+      );
+      expect(warnings.some((w) => w.includes("Unlinked Note"))).toBe(true);
     });
   });
 });

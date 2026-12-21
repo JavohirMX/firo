@@ -64,9 +64,12 @@ it("exports envelope with exportIndex, mediaSha256, and downloads JSON", async (
   });
   URL.revokeObjectURL = vi.fn();
 
-  const clickSpy = vi
+    const clickSpy = vi
     .spyOn(HTMLAnchorElement.prototype, "click")
-    .mockImplementation(() => {});
+    .mockImplementation(function (this: HTMLAnchorElement) {
+      downloadedNames.push(this.download);
+    });
+  const downloadedNames: string[] = [];
 
   try {
     const run = new Function("miro", MIRO_COMPANION_CONSOLE_FALLBACK);
@@ -93,10 +96,13 @@ it("exports envelope with exportIndex, mediaSha256, and downloads JSON", async (
     expect(envelope.format).toBe("firo-miro-companion");
     expect(envelope.version).toBe(1);
     expect(envelope.boardTitle).toBe("My Test Board!");
+    expect(downloadedNames[0]).toBe("my-test-board.firo.json");
     expect(envelope.stats).toEqual({
       totalItems: 3,
       hashedMedia: 1,
       failedMedia: 1,
+      capturedDocs: 0,
+      capturedTables: 0,
     });
     expect(envelope.items[0].exportIndex).toBe(0);
     expect(envelope.items[1].exportIndex).toBe(1);
@@ -106,6 +112,113 @@ it("exports envelope with exportIndex, mediaSha256, and downloads JSON", async (
     expect(envelope.items[2].exportIndex).toBe(2);
     expect(envelope.items[2].mediaError).toContain("CORS blocked");
   } finally {
+    URL.createObjectURL = origCreateObjectURL;
+    URL.revokeObjectURL = origRevokeObjectURL;
+  }
+});
+
+it("captures rendered Docs and Tables from DOM, strips scripts, deduplicates, and downloads .firo.json", async () => {
+  const fixture = document.createElement("div");
+  fixture.innerHTML = [
+    `<div data-widget-id="3458764688904702630">`,
+    `  <div class="ProseMirror"><h1>Project Spec</h1><p>Alpha details</p><script>alert(1)</script></div>`,
+    `</div>`,
+    `<div data-widget-id="3458764688904701584">`,
+    `  <table><thead><tr><th>Name</th><th>Status</th></tr></thead><tbody><tr><td>Task A</td><td>Done</td></tr></tbody></table>`,
+    `</div>`,
+    `<div role="grid"><div role="row"><div role="columnheader">Col 1</div><div role="columnheader">Col 2</div></div><div role="row"><div role="gridcell">V1</div><div role="gridcell">V2</div></div></div>`,
+  ].join("");
+  document.body.appendChild(fixture);
+
+  const blobs: Blob[] = [];
+  const origCreateObjectURL = URL.createObjectURL;
+  const origRevokeObjectURL = URL.revokeObjectURL;
+  URL.createObjectURL = vi.fn((blob: Blob) => {
+    blobs.push(blob);
+    return "blob:test-dom-export";
+  });
+  URL.revokeObjectURL = vi.fn();
+
+  const clickSpy = vi
+    .spyOn(HTMLAnchorElement.prototype, "click")
+    .mockImplementation(() => {});
+
+  const readBlob = (b: Blob) =>
+    new Promise<string>((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => resolve(String(reader.result));
+      reader.onerror = () => reject(reader.error);
+      reader.readAsText(b);
+    });
+
+  try {
+    const run = new Function("miro", MIRO_COMPANION_CONSOLE_FALLBACK);
+    run({
+      board: {
+        getInfo: async () => ({ title: "Docs Board" }),
+        get: async () => [
+          {
+            id: "3458764688904702630",
+            type: "unsupported",
+            toJSON: () => ({ id: "3458764688904702630", type: "unsupported" }),
+          },
+        ],
+      },
+    });
+
+    await vi.waitFor(() => {
+      expect(clickSpy).toHaveBeenCalledOnce();
+    });
+
+    const first = JSON.parse(await readBlob(blobs[0]));
+    expect(first.stats.capturedDocs).toBe(1);
+    expect(first.stats.capturedTables).toBe(2);
+    expect(first.capturedDocs[0].widgetId).toBe("3458764688904702630");
+    expect(first.capturedDocs[0].title).toBe("Project Spec");
+    expect(first.capturedDocs[0].html).not.toContain("<script");
+    expect(first.capturedTables[0].widgetId).toBe("3458764688904701584");
+    expect(first.capturedTables[0].headerRow).toBe(true);
+    expect(first.capturedTables[0].rows).toEqual([
+      ["Name", "Status"],
+      ["Task A", "Done"],
+    ]);
+    expect(first.capturedTables[1].headerRow).toBe(true);
+    expect(first.capturedTables[1].rows).toEqual([
+      ["Col 1", "Col 2"],
+      ["V1", "V2"],
+    ]);
+
+    // Clicking "Capture open Doc/Table" again does not duplicate existing items,
+    // and picks up newly rendered docs.
+    const buttons = Array.from(
+      document.querySelectorAll("#firo-miro-hud button"),
+    ) as HTMLButtonElement[];
+    const captureBtn = buttons.find((b) =>
+      b.textContent?.includes("Capture open Doc/Table"),
+    );
+    const dlBtn = buttons.find((b) =>
+      b.textContent?.includes("Download .firo.json"),
+    );
+    expect(captureBtn).toBeDefined();
+    expect(dlBtn).toBeDefined();
+
+    const newDoc = document.createElement("div");
+    newDoc.innerHTML = `<article role="article"><h2>Added Later</h2><p>Second doc body</p></article>`;
+    fixture.appendChild(newDoc);
+
+    captureBtn!.click();
+    dlBtn!.click();
+
+    await vi.waitFor(() => {
+      expect(blobs.length).toBe(2);
+    });
+
+    const second = JSON.parse(await readBlob(blobs[1]));
+    expect(second.stats.capturedDocs).toBe(2);
+    expect(second.stats.capturedTables).toBe(2);
+    expect(second.capturedDocs[1].title).toBe("Added Later");
+  } finally {
+    fixture.remove();
     URL.createObjectURL = origCreateObjectURL;
     URL.revokeObjectURL = origRevokeObjectURL;
   }

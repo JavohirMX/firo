@@ -274,6 +274,13 @@ export const MiroImportModal: React.FC<MiroImportModalProps> = ({
         <div className="firo-miro-modal__banner-success">
           <strong>Extracted {rtbArchive.mediaFiles.size} media assets</strong>{" "}
           from the <code>.rtb</code> archive.
+          {rtbArchive.tablesEncrypted && (
+            <>
+              {" "}
+              Both <code>canvas.json</code> and <code>tables.json</code> are
+              encrypted (v{rtbArchive.encryptionVersion ?? "1.1"}).
+            </>
+          )}
         </div>
       )}
 
@@ -284,8 +291,11 @@ export const MiroImportModal: React.FC<MiroImportModalProps> = ({
         <p className="firo-miro-modal__step-desc">
           Drag this button to your browser&apos;s bookmarks bar (works in
           Chrome, Safari, Firefox, and Edge). Then open your Miro board and
-          click the bookmark to download <code>*-firo-miro.json</code> with
-          exact media hashes.
+          click the bookmark to download <code>*.firo.json</code> with exact
+          media hashes and any rendered Docs/Tables. For unopened Docs or
+          Tables, open them and click{" "}
+          <strong>Capture open Doc/Table</strong> in the floating HUD before
+          downloading again.
         </p>
         <div className="firo-miro-modal__bookmarklet-row">
           <a
@@ -349,7 +359,7 @@ export const MiroImportModal: React.FC<MiroImportModalProps> = ({
           <p className="firo-miro-modal__dropzone-text">
             {isProcessing
               ? "Processing Miro export..."
-              : "Drag & drop your *-firo-miro.json file here"}
+              : "Drag & drop your *.firo.json file here (also accepts legacy *-firo-miro.json)"}
           </p>
           <div className="firo-miro-modal__action-row">
             <button

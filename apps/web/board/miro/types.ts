@@ -159,6 +159,26 @@ export interface MiroRtbArchive {
   mediaFiles: Map<string, Uint8Array>;
   isEncrypted: boolean;
   encryptionVersion?: string;
+  hasTablesJson?: boolean;
+  tablesEncrypted?: boolean;
+}
+
+export interface MiroCapturedDoc {
+  id?: string;
+  widgetId?: string;
+  title?: string;
+  html: string;
+  plainText?: string;
+  source: "dom";
+}
+
+export interface MiroCapturedTable {
+  id?: string;
+  widgetId?: string;
+  title?: string;
+  rows: string[][];
+  headerRow?: boolean;
+  source: "dom";
 }
 
 export interface MiroCompanionEnvelope {
@@ -170,8 +190,12 @@ export interface MiroCompanionEnvelope {
     totalItems: number;
     hashedMedia: number;
     failedMedia: number;
+    capturedDocs?: number;
+    capturedTables?: number;
   };
   items: MiroItem[];
+  capturedDocs?: MiroCapturedDoc[];
+  capturedTables?: MiroCapturedTable[];
 }
 
 export interface MiroImportReport {

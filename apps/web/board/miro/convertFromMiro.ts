@@ -31,6 +31,8 @@ import { convertHeicToPng, isHeicBytes } from "./heicConvert";
 import type {
   MiroBoardMeta,
   MiroCaption,
+  MiroCapturedDoc,
+  MiroCapturedTable,
   MiroConnectorEndpoint,
   MiroImportReport,
   MiroItem,
@@ -751,13 +753,176 @@ export interface ConvertMiroOptions {
   allowHeuristicMediaMatch?: boolean;
   /** True when the source JSON was a bare array rather than a v1 companion envelope. */
   usedLegacyArrayFormat?: boolean;
+  /** Rendered Miro Doc content captured from the browser DOM (no API). */
+  capturedDocs?: readonly MiroCapturedDoc[];
+  /** Rendered Miro Table content captured from the browser DOM (no API). */
+  capturedTables?: readonly MiroCapturedTable[];
 }
 
 export const convertMiroItemsToFiro = async (
-  items: readonly MiroItem[],
+  rawItems: readonly MiroItem[],
   options: ConvertMiroOptions = {},
 ): Promise<MiroConversionResult> => {
   const warnings: string[] = [];
+
+  // Merge DOM-captured Docs & Tables (from companion bookmarklet) before Pass 1
+  // so matched items render at their exact board coordinates and unmatched ones
+  // reuse the existing doc_format / table converters below the board.
+  const capturedDocs = options.capturedDocs ?? [];
+  const capturedTables = options.capturedTables ?? [];
+  let items: readonly MiroItem[] = rawItems;
+
+  if (capturedDocs.length > 0 || capturedTables.length > 0) {
+    const cloned = rawItems.map((it) => ({ ...it }));
+    const idxById = new Map<string, number>();
+    let minX = Infinity;
+    let maxY = -Infinity;
+    for (let i = 0; i < cloned.length; i++) {
+      const it = cloned[i];
+      if (it.id != null) {
+        idxById.set(String(it.id), i);
+      }
+      const x = Number(it.position?.x ?? it.x);
+      const y = Number(it.position?.y ?? it.y);
+      const h = Number(it.geometry?.height ?? it.height ?? 0);
+      if (Number.isFinite(x)) {
+        minX = Math.min(minX, x);
+      }
+      if (Number.isFinite(y)) {
+        maxY = Math.max(maxY, y + (Number.isFinite(h) ? h / 2 : 0));
+      }
+    }
+    const baseStartX = Number.isFinite(minX) ? minX : 0;
+    let nextX = baseStartX;
+    const stripY = Number.isFinite(maxY) ? maxY + 240 : 0;
+
+    const buildTableData = (tbl: MiroCapturedTable) => {
+      const numRows = tbl.rows.length;
+      const numCols = Math.max(
+        1,
+        ...tbl.rows.map((r) => (Array.isArray(r) ? r.length : 0)),
+      );
+      const cells: MiroTableCell[] = [];
+      for (let r = 0; r < numRows; r++) {
+        const row = tbl.rows[r] ?? [];
+        for (let c = 0; c < numCols; c++) {
+          cells.push({
+            row: r,
+            column: c,
+            content: String(row[c] ?? ""),
+            style:
+              tbl.headerRow && r === 0
+                ? { fillColor: "#f1f3f5", color: "#1a1a1a" }
+                : undefined,
+          });
+        }
+      }
+      return { numRows, numCols, cells };
+    };
+
+    for (let dIdx = 0; dIdx < capturedDocs.length; dIdx++) {
+      const doc = capturedDocs[dIdx];
+      if (!doc || (!doc.html && !doc.plainText)) {
+        continue;
+      }
+      const content = doc.html || doc.plainText || "";
+      const contentType = doc.html ? "html" : "markdown";
+      const matchIdx =
+        doc.widgetId && idxById.has(String(doc.widgetId))
+          ? idxById.get(String(doc.widgetId))!
+          : -1;
+      if (
+        matchIdx >= 0 &&
+        (cloned[matchIdx].type === "unsupported" ||
+          cloned[matchIdx].type === "doc_format")
+      ) {
+        const target = cloned[matchIdx];
+        cloned[matchIdx] = {
+          ...target,
+          type: "doc_format",
+          data: {
+            ...(target.data ?? {}),
+            contentType,
+            content,
+            ...(doc.title ? { title: doc.title } : {}),
+          },
+        };
+      } else {
+        const width = 920;
+        const textLen = (doc.plainText ?? doc.html).length;
+        const height = Math.max(420, Math.min(2400, 220 + Math.ceil(textLen / 55) * 28));
+        cloned.push({
+          id: doc.id || `captured_doc_${dIdx + 1}`,
+          type: "doc_format",
+          x: nextX + width / 2,
+          y: stripY + height / 2,
+          width,
+          height,
+          data: {
+            contentType,
+            content,
+            ...(doc.title ? { title: doc.title } : {}),
+          },
+        });
+        nextX += width + 80;
+        warnings.push(
+          `Placed DOM-captured Miro Doc "${doc.title || doc.id || dIdx + 1}" below board content (no matching widget ID).`,
+        );
+      }
+    }
+
+    for (let tIdx = 0; tIdx < capturedTables.length; tIdx++) {
+      const tbl = capturedTables[tIdx];
+      if (!tbl || !Array.isArray(tbl.rows) || tbl.rows.length === 0) {
+        continue;
+      }
+      const { numRows, numCols, cells } = buildTableData(tbl);
+      const matchIdx =
+        tbl.widgetId && idxById.has(String(tbl.widgetId))
+          ? idxById.get(String(tbl.widgetId))!
+          : -1;
+      if (
+        matchIdx >= 0 &&
+        (cloned[matchIdx].type === "table" ||
+          cloned[matchIdx].type === "matrix" ||
+          cloned[matchIdx].type === "unsupported")
+      ) {
+        const target = cloned[matchIdx];
+        cloned[matchIdx] = {
+          ...target,
+          type: "table",
+          data: {
+            ...(target.data ?? {}),
+            rows: numRows,
+            columns: numCols,
+            cells,
+          },
+        };
+      } else {
+        const width = Math.max(360, numCols * 220);
+        const height = Math.max(120, numRows * 56);
+        cloned.push({
+          id: tbl.id || `captured_table_${tIdx + 1}`,
+          type: "table",
+          x: nextX + width / 2,
+          y: stripY + height / 2,
+          width,
+          height,
+          data: {
+            rows: numRows,
+            columns: numCols,
+            cells,
+          },
+        });
+        nextX += width + 80;
+        warnings.push(
+          `Placed DOM-captured Miro Table "${tbl.title || tbl.id || tIdx + 1}" below board content (no matching widget ID).`,
+        );
+      }
+    }
+
+    items = cloned;
+  }
   const elements: (Record<string, unknown> & {
     _miroIndex?: number;
     _isCard?: boolean;
@@ -1959,8 +2124,8 @@ export const convertMiroItemsToFiro = async (
               angle: bounds.angle,
               type: "rectangle",
               backgroundColor: cellBg,
-              strokeColor: "#d0d0d0",
-              strokeWidth: 1,
+              strokeColor: "#b0b5bd",
+              strokeWidth: bounds.width > 1000 ? 2 : 1,
               strokeStyle: "solid",
               roundness: null,
               groupIds: tableGroupIds,
@@ -2338,6 +2503,62 @@ export const convertMiroItemsToFiro = async (
           const eb = itemBoundsMap.get(String(endItemId))!;
           endX = eb.x + eb.width / 2;
           endY = eb.y + eb.height / 2;
+        }
+
+        const hasStartAnchor = Boolean(sp || (startItemId && itemBoundsMap.has(String(startItemId))));
+        const hasEndAnchor = Boolean(ep || (endItemId && itemBoundsMap.has(String(endItemId))));
+        const hasOwnCoords =
+          (item.x != null && item.y != null) ||
+          (item.position?.x != null && item.position?.y != null);
+
+        // Skip completely unanchored connectors with no coordinates
+        if (!hasStartAnchor && !hasEndAnchor && !hasOwnCoords) {
+          warnings.push(`Skipped unanchored connector with no coordinates (id: ${id})`);
+          break;
+        }
+
+        // Single-ended connector with null x/y (e.g. Miro arrow dangling below a table):
+        // derive the free endpoint along the snapTo direction instead of falling back to (0, 0).
+        if (hasStartAnchor && !hasEndAnchor && !hasOwnCoords) {
+          const snap = String(item.start?.snapTo ?? "").toLowerCase();
+          const lenW = Math.max(40, Number(item.width) || 0);
+          const lenH = Math.max(40, Number(item.height) || 0);
+          if (snap === "bottom") {
+            endX = startX;
+            endY = startY + lenH;
+          } else if (snap === "top") {
+            endX = startX;
+            endY = startY - lenH;
+          } else if (snap === "right") {
+            endX = startX + lenW;
+            endY = startY;
+          } else if (snap === "left") {
+            endX = startX - lenW;
+            endY = startY;
+          } else {
+            endX = startX;
+            endY = startY + lenH;
+          }
+        } else if (!hasStartAnchor && hasEndAnchor && !hasOwnCoords) {
+          const snap = String(item.end?.snapTo ?? "").toLowerCase();
+          const lenW = Math.max(40, Number(item.width) || 0);
+          const lenH = Math.max(40, Number(item.height) || 0);
+          if (snap === "bottom") {
+            startX = endX;
+            startY = endY + lenH;
+          } else if (snap === "top") {
+            startX = endX;
+            startY = endY - lenH;
+          } else if (snap === "right") {
+            startX = endX + lenW;
+            startY = endY;
+          } else if (snap === "left") {
+            startX = endX - lenW;
+            startY = endY;
+          } else {
+            startX = endX;
+            startY = endY - lenH;
+          }
         }
 
         const dx = endX - startX;
@@ -2754,6 +2975,7 @@ export const convertMiroItemsToFiro = async (
             24,
             Math.min(72, Math.round(Math.min(bounds.width, bounds.height) * 0.045)),
           );
+          const docGroupIds = [...itemGroupIds, `miro_pdf_${id}`];
           elements.push({
             ...baseFields,
             ...bounds,
@@ -2762,6 +2984,7 @@ export const convertMiroItemsToFiro = async (
             strokeColor: "#c9ced6",
             strokeWidth: Math.max(2, Math.round(Math.min(bounds.width, bounds.height) * 0.002)),
             roundness: { type: 3 },
+            groupIds: docGroupIds,
             boundElements: [{ id: textId, type: "text" }],
           });
           elements.push({
@@ -2777,6 +3000,7 @@ export const convertMiroItemsToFiro = async (
             strokeColor: "#c9ced6",
             strokeWidth: Math.max(2, Math.round(Math.min(bounds.width, bounds.height) * 0.002)),
             roundness: null,
+            groupIds: docGroupIds,
             boundElements: [],
           });
           elements.push({
@@ -2798,6 +3022,7 @@ export const convertMiroItemsToFiro = async (
             verticalAlign: "middle",
             backgroundColor: "transparent",
             strokeColor: "#1a1a1a",
+            groupIds: docGroupIds,
             containerId: id,
             autoResize: false,
             lineHeight: 1.25,
@@ -3079,52 +3304,31 @@ export const convertMiroItemsToFiro = async (
         } catch {
           embedHost = embedUrl;
         }
-        const displayText = embedTitle || embedHost;
+        const displayText = embedTitle || embedHost || embedUrl;
 
-        const embedTextId = `${id}_text`;
-        const embedBound: { id: string; type: "text" }[] = [];
-        if (displayText) {
-          embedBound.push({ id: embedTextId, type: "text" });
-        }
-
+        // Emit a single first-class atomic `linkcard` element — never dismantles.
         elements.push({
           ...baseFields,
           ...bounds,
-          type: "rectangle",
+          type: "linkcard",
+          url: embedUrl,
+          hostname: embedHost || embedUrl,
+          title: displayText,
+          description: null,
+          faviconUrl: null,
+          previewImageUrl: null,
           backgroundColor: "#ffffff",
-          strokeColor: "#d0d7de",
+          strokeColor: "#d8dce3",
+          strokeWidth: bounds.width > 600 ? 2 : 1,
           strokeStyle: "solid",
-          roundness: { type: 3 },
-          boundElements: embedBound,
+          roundness: null,
+          roughness: 0,
+          boundElements: [],
           link: embedUrl || null,
         });
 
-        if (displayText) {
-          elements.push({
-            ...baseFields,
-            id: embedTextId,
-            x: bounds.x,
-            y: bounds.y,
-            width: bounds.width,
-            height: bounds.height,
-            angle: bounds.angle,
-            type: "text",
-            text: displayText,
-            richText: miroHtmlToProseMirror(displayText),
-            fontSize: 14,
-            fontFamily: DEFAULT_FONT_FAMILY,
-            textAlign: "center",
-            verticalAlign: "middle",
-            backgroundColor: "transparent",
-            strokeColor: "#24292f",
-            containerId: id,
-            autoResize: true,
-            lineHeight: 1.25,
-          });
-        }
-
         warnings.push(
-          `Converted embed "${id}" (${embedUrl}) to linked placeholder rectangle.`,
+          `Converted embed "${id}" (${embedUrl}) to native linkcard.`,
         );
         break;
       }
@@ -3287,7 +3491,7 @@ export const convertMiroItemsToFiro = async (
     if (el.type === "frame") {
       return 0;
     }
-    if ((el as any)._isCard) {
+    if ((el as any)._isCard || el.type === "linkcard") {
       return 25;
     }
     if (
@@ -3422,7 +3626,7 @@ export const convertMiroItemsToFiro = async (
 
   return {
     board: {
-      elementSchemaVersion: 1,
+      elementSchemaVersion: 5,
       recordSchemaVersion: 1,
       elementOrder,
       elements,

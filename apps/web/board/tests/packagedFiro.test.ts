@@ -245,4 +245,80 @@ describe("packaged .firo and multi-format import", () => {
     expect(imgEl?.status).toBe("saved");
     expect(putAssets.size).toBe(1);
   });
+
+  it("flags encrypted tables.json in modern Miro .rtb archives", async () => {
+    const encoder = new TextEncoder();
+    const rtbFiles = new Map<string, Uint8Array>([
+      [
+        "meta.json",
+        encoder.encode(
+          JSON.stringify({ version: "1.41", encryptionVersion: "1.1" }),
+        ),
+      ],
+      [
+        "board.json",
+        encoder.encode(JSON.stringify({ name: "Locked Tables Board" })),
+      ],
+      ["canvas.json", new Uint8Array([0x86, 0x92, 0xb7, 0x4b, 0xa4])],
+      ["tables.json", new Uint8Array([0x8c, 0xb3, 0xe4, 0xb0, 0xd1])],
+    ]);
+    const doc = createFiroDoc();
+    const res = await importBoardFile(doc, zipFiles(rtbFiles));
+    expect(res.ok).toBe(false);
+    if (res.ok) {
+      throw new Error("Expected encrypted error");
+    }
+    expect(res.reason).toBe("miro-rtb-canvas-encrypted");
+    expect(res.detail).toContain("canvas.json and tables.json");
+    expect(res.rtbArchive?.hasTablesJson).toBe(true);
+    expect(res.rtbArchive?.tablesEncrypted).toBe(true);
+  });
+
+  it("parses plaintext legacy tables.json in unencrypted Miro .rtb archives", async () => {
+    const encoder = new TextEncoder();
+    const rtbFiles = new Map<string, Uint8Array>([
+      ["meta.json", encoder.encode(JSON.stringify({ version: "1.0" }))],
+      [
+        "board.json",
+        encoder.encode(JSON.stringify({ name: "Legacy Board" })),
+      ],
+      ["canvas.json", encoder.encode(JSON.stringify([]))],
+      [
+        "tables.json",
+        encoder.encode(
+          JSON.stringify({
+            tables: [
+              {
+                id: "legacy-tbl-1",
+                x: 0,
+                y: 0,
+                width: 400,
+                height: 200,
+                data: {
+                  rows: 1,
+                  columns: 2,
+                  cells: [
+                    { row: 0, column: 0, content: "Col A" },
+                    { row: 0, column: 1, content: "Col B" },
+                  ],
+                },
+              },
+            ],
+          }),
+        ),
+      ],
+    ]);
+    const doc = createFiroDoc();
+    const res = await importBoardFile(doc, zipFiles(rtbFiles));
+    expect(res.ok).toBe(true);
+    if (!res.ok) {
+      throw new Error("Expected legacy import to succeed");
+    }
+    expect(res.itemCounts?.tables).toBe(1);
+    const texts = doc
+      .read()
+      .elements.filter((e) => e.type === "text")
+      .map((e) => String((e as { text?: string }).text));
+    expect(texts).toEqual(expect.arrayContaining(["Col A", "Col B"]));
+  });
 });

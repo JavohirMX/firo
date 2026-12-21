@@ -85,6 +85,8 @@ import { isZip, unzipFiles, zipFiles } from "./zip";
 import {
   convertMiroItemsToFiro,
   type MiroBoardMeta,
+  type MiroCapturedDoc,
+  type MiroCapturedTable,
   type MiroImportReport,
   type MiroItem,
   type MiroItemCounts,
@@ -767,6 +769,9 @@ const importBoardFileInner = async (
       let resources: MiroResourceMeta[] | undefined;
       let isEncrypted = false;
       let encryptionVersion: string | undefined;
+      const hasTablesJson = files.has("tables.json");
+      let tablesEncrypted = false;
+      const legacyTables: MiroItem[] = [];
 
       if (files.has("meta.json")) {
         try {
@@ -778,6 +783,27 @@ const importBoardFileInner = async (
             encryptionVersion = String(meta.encryptionVersion);
           }
         } catch {}
+      }
+      if (hasTablesJson) {
+        try {
+          const tablesText = new TextDecoder().decode(files.get("tables.json")!);
+          const tablesJson = JSON.parse(tablesText);
+          const rawTables = Array.isArray(tablesJson)
+            ? tablesJson
+            : tablesJson?.tables;
+          if (Array.isArray(rawTables)) {
+            for (const t of rawTables) {
+              if (t && typeof t === "object") {
+                legacyTables.push({
+                  ...(t as MiroItem),
+                  type: String((t as { type?: unknown }).type ?? "table"),
+                });
+              }
+            }
+          }
+        } catch {
+          tablesEncrypted = true;
+        }
       }
       if (files.has("board.json")) {
         try {
@@ -896,7 +922,11 @@ const importBoardFileInner = async (
             };
           }
           try {
-            const converted = await convertMiroItemsToFiro(items, {
+            const mergedItems =
+              legacyTables.length > 0
+                ? [...(items as MiroItem[]), ...legacyTables]
+                : (items as MiroItem[]);
+            const converted = await convertMiroItemsToFiro(mergedItems, {
               boardMeta,
               resources,
               mediaFiles,
@@ -951,20 +981,25 @@ const importBoardFileInner = async (
       }
 
       if (isEncrypted) {
+        const encryptedFiles = tablesEncrypted
+          ? "canvas.json and tables.json are"
+          : "canvas.json is";
         return {
           ok: false,
           reason: "miro-rtb-canvas-encrypted",
-          detail: `Miro backup canvas.json is encrypted (version ${
+          detail: `Miro backup ${encryptedFiles} encrypted (version ${
             encryptionVersion ?? "1.1"
           }). Extracted ${
             mediaFiles.size
-          } media assets. Use the companion export in the import dialog to include item layout and media identities.`,
+          } media assets. Use the companion export in the import dialog to include item layout, media identities, and rendered Doc/Table content.`,
           rtbArchive: {
             board: boardMeta,
             resources,
             mediaFiles,
             isEncrypted: true,
             encryptionVersion,
+            hasTablesJson,
+            tablesEncrypted,
           },
         };
       }
@@ -1122,6 +1157,14 @@ const importBoardFileInner = async (
     const envelopeBoardTitle = isMiroEnvelope
       ? (parsedJson as { boardTitle?: string }).boardTitle
       : undefined;
+    const envelopeCapturedDocs = isMiroEnvelope &&
+      Array.isArray((parsedJson as { capturedDocs?: unknown }).capturedDocs)
+      ? ((parsedJson as { capturedDocs: MiroCapturedDoc[] }).capturedDocs)
+      : undefined;
+    const envelopeCapturedTables = isMiroEnvelope &&
+      Array.isArray((parsedJson as { capturedTables?: unknown }).capturedTables)
+      ? ((parsedJson as { capturedTables: MiroCapturedTable[] }).capturedTables)
+      : undefined;
     const mergedBoardMeta =
       deps?.miroRtbArchive?.board ??
       (envelopeBoardTitle ? { name: envelopeBoardTitle } : undefined);
@@ -1131,6 +1174,8 @@ const importBoardFileInner = async (
       mediaFiles: deps?.miroRtbArchive?.mediaFiles,
       allowHeuristicMediaMatch: deps?.allowHeuristicMediaMatch,
       usedLegacyArrayFormat: !isMiroEnvelope,
+      capturedDocs: envelopeCapturedDocs,
+      capturedTables: envelopeCapturedTables,
     });
     if (deps?.putAsset) {
       for (const asset of converted.assetsToPut.values()) {
