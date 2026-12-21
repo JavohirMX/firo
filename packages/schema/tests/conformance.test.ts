@@ -183,8 +183,10 @@ export const schemaArrowheadsAreDrawable: AssertSubset<
  * update would ever mention. Both were added; the assertion below holds the
  * remaining gap shut.
  */
+// `linkcard` intentionally projects to the existing `embeddable` renderer type
+// (carrying `customData.firoLinkCard`) so it draws atomically via `renderLinkCard`.
 export const everyDocumentTypeIsDrawable: AssertSubset<
-  ElementType,
+  Exclude<ElementType, "linkcard">,
   ExcalidrawElement["type"]
 > = true;
 
@@ -239,7 +241,7 @@ export const UNHELD_RENDERER_TYPES = [
 
 export const theOnlyUnheldTypesAreKnown: AssertSame<
   Extract<ExcalidrawElement["type"], string>,
-  ElementType | typeof UNHELD_RENDERER_TYPES[number]
+  Exclude<ElementType, "linkcard"> | typeof UNHELD_RENDERER_TYPES[number]
 > = true;
 
 /*

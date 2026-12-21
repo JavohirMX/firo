@@ -46,6 +46,7 @@ import type {
 
 import { getElementAbsoluteCoords, getElementBounds } from "./bounds";
 import { getUncroppedImageElement } from "./cropElement";
+import { getLinkCardData, renderLinkCard } from "./linkCard";
 import { LinearElementEditor } from "./linearElementEditor";
 import {
   getBoundTextElement,
@@ -497,6 +498,14 @@ const drawElementOnCanvas = (
     case "ellipse": {
       context.lineJoin = "round";
       context.lineCap = "round";
+
+      if (element.type === "embeddable") {
+        const linkCard = getLinkCardData(element);
+        if (linkCard) {
+          renderLinkCard(context, element.width, element.height, linkCard);
+          break;
+        }
+      }
 
       if (
         element.type === "rectangle" &&

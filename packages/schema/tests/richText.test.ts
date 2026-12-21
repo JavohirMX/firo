@@ -104,9 +104,11 @@ type IsProseMirror<T> = [T] extends [ProseMirrorDoc | undefined] ? true : false;
 type Acceptable<T extends ElementType> =
   T extends keyof typeof STRING_TEXT_EXCEPTIONS
     ? true // Allow-listed, and the reason is written down beside the name.
-    : TextField<ByType[T]> extends { noTextField: true }
-    ? true
-    : IsProseMirror<TextField<ByType[T]>>;
+    : T extends keyof ByType
+    ? TextField<ByType[T]> extends { noTextField: true }
+      ? true
+      : IsProseMirror<TextField<ByType[T]>>
+    : true;
 
 describe("ADR-0004: no text field is a plain string", () => {
   it("holds for every element type", () => {
@@ -160,6 +162,7 @@ describe("ADR-0004: no text field is a plain string", () => {
         "freedraw",
         "image",
         "line",
+        "linkcard",
         "rectangle",
         "stickynote",
         "text",

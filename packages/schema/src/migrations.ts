@@ -63,3 +63,15 @@ export const migrateBoardV3ToV4 = <T extends Record<string, unknown>>(
 };
 
 export const schemaV4Migration = migrateBoardV3ToV4;
+
+/**
+ * Element schema v4 -> v5: atomic `linkcard` elements.
+ *
+ * Existing element types are structurally unchanged; migration preserves all
+ * fields (including unknown forward-compatible keys).
+ */
+export const V4_TO_V5_LINK_CARD: ElementMigration = {
+  from: 4,
+  to: 5,
+  migrate: (raw) => ({ ...raw }),
+};

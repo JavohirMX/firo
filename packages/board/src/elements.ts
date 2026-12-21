@@ -787,6 +787,28 @@ export const toEditorElements = (
     ];
   }
 
+  if (element.type === "linkcard") {
+    const base = sharedBaseFor(element);
+    return [
+      {
+        ...base,
+        type: "embeddable",
+        link: element.link ?? element.url,
+        customData: {
+          ...(element.customData ?? {}),
+          firoLinkCard: {
+            url: element.url,
+            hostname: element.hostname,
+            title: element.title,
+            description: element.description,
+            faviconUrl: element.faviconUrl,
+            previewImageUrl: element.previewImageUrl,
+          },
+        },
+      } as unknown as ExcalidrawElement,
+    ];
+  }
+
   if (element.type !== "stickynote") {
     throw new Error(
       `@firo/board: cannot draw element type "${element.type}" (id ${element.id}). ` +
@@ -1230,6 +1252,56 @@ export const foldEditorElement = (
       ...(frameCustomData ? { customData: frameCustomData } : {}),
       ...facilitationFlags,
     } as FrameElement;
+  }
+
+  if (element.type === "embeddable") {
+    const rawCard = element.customData?.firoLinkCard as
+      | Record<string, unknown>
+      | undefined;
+    if (rawCard && typeof rawCard.url === "string") {
+      const fields = sharedDocumentFields(element);
+      const {
+        containerId,
+        customData: restCustomData,
+        ...facilitationFlags
+      } = splitCustomData(element);
+      const url = rawCard.url;
+      let defaultHost = "";
+      try {
+        defaultHost = new URL(url).hostname.replace(/^www\./, "");
+      } catch {
+        defaultHost = url;
+      }
+      const cleanedCustomData = restCustomData
+        ? { ...restCustomData }
+        : undefined;
+      if (cleanedCustomData) {
+        delete cleanedCustomData.firoLinkCard;
+      }
+      return {
+        ...fields,
+        ...facilitationFlags,
+        containerId: containerId ?? null,
+        type: "linkcard",
+        url,
+        hostname:
+          typeof rawCard.hostname === "string" ? rawCard.hostname : defaultHost,
+        title:
+          typeof rawCard.title === "string" ? rawCard.title : defaultHost || url,
+        description:
+          typeof rawCard.description === "string" ? rawCard.description : null,
+        faviconUrl:
+          typeof rawCard.faviconUrl === "string" ? rawCard.faviconUrl : null,
+        previewImageUrl:
+          typeof rawCard.previewImageUrl === "string"
+            ? rawCard.previewImageUrl
+            : null,
+        link: element.link ?? url,
+        ...(cleanedCustomData && Object.keys(cleanedCustomData).length > 0
+          ? { customData: cleanedCustomData }
+          : {}),
+      };
+    }
   }
 
   if (element.type === "image") {

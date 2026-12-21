@@ -17,6 +17,7 @@ import {
 } from "../auth/crypto.js";
 import { createShareProof } from "../auth/shareProof.js";
 import { handleMiroRoutes } from "../miro/httpHandlers.js";
+import { handleLinkPreviewRoute } from "./linkPreview.js";
 
 import { parseRequestUrl } from "./requestUrl.js";
 
@@ -622,6 +623,19 @@ export function createHttpHandler(
       }
 
       sendJson(res, 200, { proof: createShareProof(share) });
+      return;
+    }
+
+    // SSRF-safe OpenGraph metadata preview endpoint for native Link Cards
+    if (pathname === "/api/link-preview" && method === "GET") {
+      await handleLinkPreviewRoute(
+        req,
+        res,
+        parsedUrl.searchParams,
+        authRateLimiter,
+        sendJson,
+        getClientIp,
+      );
       return;
     }
 

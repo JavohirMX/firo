@@ -125,6 +125,7 @@ export const ELEMENT_TYPES = [
   "text",
   "frame",
   "image",
+  "linkcard",
 ] as const;
 
 export type ElementType = typeof ELEMENT_TYPES[number];
@@ -645,6 +646,17 @@ export type ImageCrop = Readonly<{
   naturalHeight: number;
 }>;
 
+export type LinkCardElement = ElementBase &
+  Readonly<{
+    type: "linkcard";
+    url: string;
+    hostname: string;
+    title: string;
+    description: string | null;
+    faviconUrl: string | null;
+    previewImageUrl: string | null;
+  }>;
+
 export type FiroElement =
   | StickyNoteElement
   | ShapeElement
@@ -652,7 +664,8 @@ export type FiroElement =
   | FreedrawElement
   | TextElement
   | FrameElement
-  | ImageElement;
+  | ImageElement
+  | LinkCardElement;
 
 /** Narrowing helper, so callers do not repeat the discriminant check. */
 export const isElementType = <T extends ElementType>(

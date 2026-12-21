@@ -36,8 +36,11 @@
  *
  * **v4 adds `Doc Blocks`** -- structured documents on canvas via records
  * and projections for Phase 10 §10.5.
+ *
+ * **v5 adds `linkcard`** -- atomic single-element link preview cards
+ * (title, hostname, description, favicon, URL) for Miro embeds and web links.
  */
-export const CURRENT_ELEMENT_VERSION = 4;
+export const CURRENT_ELEMENT_VERSION = 5;
 
 /**
  * Current record/collection schema version. Bump with a migration + fixture.
