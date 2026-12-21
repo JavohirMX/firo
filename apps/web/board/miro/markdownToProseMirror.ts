@@ -7,10 +7,7 @@
  */
 import type { ProseMirrorDoc } from "@firo/schema";
 
-import type {
-  ProseMirrorMark,
-  ProseMirrorTextNode,
-} from "./htmlToProseMirror";
+import type { ProseMirrorMark, ProseMirrorTextNode } from "./htmlToProseMirror";
 
 type ProseMirrorNode = ProseMirrorTextNode;
 
@@ -78,7 +75,9 @@ function parseInlineMarkdown(text: string): {
   return { nodes, plain };
 }
 
-export function miroMarkdownToProseMirror(markdown: string | undefined | null): {
+export function miroMarkdownToProseMirror(
+  markdown: string | undefined | null,
+): {
   doc: ProseMirrorDoc;
   plainText: string;
 } {
@@ -158,6 +157,9 @@ export function miroMarkdownToProseMirror(markdown: string | undefined | null): 
       type: "doc",
       content: content.length > 0 ? content : [{ type: "paragraph" }],
     } as ProseMirrorDoc,
-    plainText: plainLines.join("\n").replace(/\n{3,}/g, "\n\n").trim(),
+    plainText: plainLines
+      .join("\n")
+      .replace(/\n{3,}/g, "\n\n")
+      .trim(),
   };
 }

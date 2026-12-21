@@ -62,13 +62,30 @@ const validateLinkCard = (
     angle: number(raw.angle, 0, log, "angle") as LinkCardElement["angle"],
 
     strokeColor: string(raw.strokeColor, "#d0d4dc", log, "strokeColor"),
-    backgroundColor: string(raw.backgroundColor, "#ffffff", log, "backgroundColor"),
+    backgroundColor: string(
+      raw.backgroundColor,
+      "#ffffff",
+      log,
+      "backgroundColor",
+    ),
     fillStyle: oneOf(raw.fillStyle, FILL_STYLES, "solid", log, "fillStyle"),
     strokeWidth: oneOf(raw.strokeWidth, STROKE_WIDTHS, 1, log, "strokeWidth"),
-    strokeStyle: oneOf(raw.strokeStyle, STROKE_STYLES, "solid", log, "strokeStyle"),
+    strokeStyle: oneOf(
+      raw.strokeStyle,
+      STROKE_STYLES,
+      "solid",
+      log,
+      "strokeStyle",
+    ),
     roundness: null,
     roughness: oneOf(raw.roughness, ROUGHNESS_VALUES, 0, log, "roughness"),
-    opacity: clamp(number(raw.opacity, 100, log, "opacity"), 0, 100, log, "opacity"),
+    opacity: clamp(
+      number(raw.opacity, 100, log, "opacity"),
+      0,
+      100,
+      log,
+      "opacity",
+    ),
 
     version: number(raw.version, 1, log, "version"),
     versionNonce: number(raw.versionNonce, 0, log, "versionNonce"),
@@ -92,7 +109,11 @@ const validateLinkCard = (
       "groupIds",
     ),
     frameId: nullableString(raw.frameId, log, "frameId") as ElementId | null,
-    containerId: nullableString(raw.containerId, log, "containerId") as ElementId | null,
+    containerId: nullableString(
+      raw.containerId,
+      log,
+      "containerId",
+    ) as ElementId | null,
     bindings: [],
     ...(typeof raw.recordId === "string" ? { recordId: raw.recordId } : {}),
     ...facilitationFlags(raw, log),
@@ -106,7 +127,11 @@ const validateLinkCard = (
     title: string(raw.title, defaultHost || url, log, "title"),
     description: nullableString(raw.description, log, "description"),
     faviconUrl: nullableString(raw.faviconUrl, log, "faviconUrl"),
-    previewImageUrl: nullableString(raw.previewImageUrl, log, "previewImageUrl"),
+    previewImageUrl: nullableString(
+      raw.previewImageUrl,
+      log,
+      "previewImageUrl",
+    ),
   };
 };
 

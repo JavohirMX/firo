@@ -88,10 +88,7 @@ export function isAllowedMiroImageUrl(rawUrl: string): boolean {
 }
 
 export class MiroApiError extends Error {
-  constructor(
-    public status: number,
-    message: string,
-  ) {
+  constructor(public status: number, message: string) {
     super(message);
     this.name = "MiroApiError";
   }
@@ -130,7 +127,10 @@ export async function exchangeAuthCode(
     const detail = await res.text().catch(() => "");
     throw new MiroApiError(
       res.status,
-      `Miro OAuth token exchange failed (${res.status}): ${detail.slice(0, 200)}`,
+      `Miro OAuth token exchange failed (${res.status}): ${detail.slice(
+        0,
+        200,
+      )}`,
     );
   }
   return (await res.json()) as MiroTokenResponse;
@@ -218,10 +218,7 @@ export async function getBoard(
     description?: string;
     modifiedAt?: string;
     viewLink?: string;
-  }>(
-    accessToken,
-    `${MIRO_API_BASE}/v2/boards/${encodeURIComponent(boardId)}`,
-  );
+  }>(accessToken, `${MIRO_API_BASE}/v2/boards/${encodeURIComponent(boardId)}`);
   return {
     id: b.id,
     name: b.name,
@@ -287,10 +284,11 @@ export async function fetchDocFormat(
     data?: { content?: string; contentType?: string };
   }>(
     accessToken,
-    `${MIRO_API_BASE}/v2/boards/${encodeURIComponent(boardId)}/docs/${encodeURIComponent(itemId)}`,
+    `${MIRO_API_BASE}/v2/boards/${encodeURIComponent(
+      boardId,
+    )}/docs/${encodeURIComponent(itemId)}`,
   );
-  const contentType =
-    body.data?.contentType === "html" ? "html" : "markdown";
+  const contentType = body.data?.contentType === "html" ? "html" : "markdown";
   return {
     id: body.id ?? itemId,
     content: body.data?.content ?? "",

@@ -17,11 +17,14 @@ it("ships a valid cross-browser IIFE with no top-level await or copy()", () => {
   expect(MIRO_COMPANION_CONSOLE_FALLBACK.endsWith("})();")).toBe(true);
   expect(MIRO_COMPANION_CONSOLE_FALLBACK).not.toMatch(/\bcopy\(/);
   // Synchronous Function constructor fails on top-level await (matches Safari console)
+  // eslint-disable-next-line no-new-func
   expect(() => new Function(MIRO_COMPANION_CONSOLE_FALLBACK)).not.toThrow();
 
+  // eslint-disable-next-line no-script-url
   expect(MIRO_COMPANION_BOOKMARKLET_URL.startsWith("javascript:")).toBe(true);
   expect(
     decodeURIComponent(
+      // eslint-disable-next-line no-script-url
       MIRO_COMPANION_BOOKMARKLET_URL.slice("javascript:".length),
     ),
   ).toBe(MIRO_COMPANION_CONSOLE_FALLBACK);
@@ -34,7 +37,11 @@ it("exports envelope with exportIndex, mediaSha256, and downloads JSON", async (
       id: "note-1",
       type: "sticky_note",
       content: "Test note",
-      toJSON: () => ({ id: "note-1", type: "sticky_note", content: "Test note" }),
+      toJSON: () => ({
+        id: "note-1",
+        type: "sticky_note",
+        content: "Test note",
+      }),
     },
     {
       id: "img-1",
@@ -64,7 +71,7 @@ it("exports envelope with exportIndex, mediaSha256, and downloads JSON", async (
   });
   URL.revokeObjectURL = vi.fn();
 
-    const clickSpy = vi
+  const clickSpy = vi
     .spyOn(HTMLAnchorElement.prototype, "click")
     .mockImplementation(function (this: HTMLAnchorElement) {
       downloadedNames.push(this.download);
@@ -72,6 +79,7 @@ it("exports envelope with exportIndex, mediaSha256, and downloads JSON", async (
   const downloadedNames: string[] = [];
 
   try {
+    // eslint-disable-next-line no-new-func
     const run = new Function("miro", MIRO_COMPANION_CONSOLE_FALLBACK);
     run({
       board: {
@@ -152,6 +160,7 @@ it("captures rendered Docs and Tables from DOM, strips scripts, deduplicates, an
     });
 
   try {
+    // eslint-disable-next-line no-new-func
     const run = new Function("miro", MIRO_COMPANION_CONSOLE_FALLBACK);
     run({
       board: {

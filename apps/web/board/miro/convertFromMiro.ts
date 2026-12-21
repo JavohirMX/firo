@@ -850,7 +850,10 @@ export const convertMiroItemsToFiro = async (
       } else {
         const width = 920;
         const textLen = (doc.plainText ?? doc.html).length;
-        const height = Math.max(420, Math.min(2400, 220 + Math.ceil(textLen / 55) * 28));
+        const height = Math.max(
+          420,
+          Math.min(2400, 220 + Math.ceil(textLen / 55) * 28),
+        );
         cloned.push({
           id: doc.id || `captured_doc_${dIdx + 1}`,
           type: "doc_format",
@@ -866,7 +869,9 @@ export const convertMiroItemsToFiro = async (
         });
         nextX += width + 80;
         warnings.push(
-          `Placed DOM-captured Miro Doc "${doc.title || doc.id || dIdx + 1}" below board content (no matching widget ID).`,
+          `Placed DOM-captured Miro Doc "${
+            doc.title || doc.id || dIdx + 1
+          }" below board content (no matching widget ID).`,
         );
       }
     }
@@ -916,7 +921,9 @@ export const convertMiroItemsToFiro = async (
         });
         nextX += width + 80;
         warnings.push(
-          `Placed DOM-captured Miro Table "${tbl.title || tbl.id || tIdx + 1}" below board content (no matching widget ID).`,
+          `Placed DOM-captured Miro Table "${
+            tbl.title || tbl.id || tIdx + 1
+          }" below board content (no matching widget ID).`,
         );
       }
     }
@@ -1486,7 +1493,10 @@ export const convertMiroItemsToFiro = async (
         }
         const geoKey = `${mItem.width.toFixed(1)}x${mItem.height.toFixed(1)}`;
         if (mediaByGeometryKey.has(geoKey)) {
-          correlatedMediaByItemId.set(mItem.id, mediaByGeometryKey.get(geoKey)!);
+          correlatedMediaByItemId.set(
+            mItem.id,
+            mediaByGeometryKey.get(geoKey)!,
+          );
           continue;
         }
 
@@ -1507,7 +1517,8 @@ export const convertMiroItemsToFiro = async (
             if (!m.dimensions) {
               return false;
             }
-            const diff = Math.abs(m.dimensions.aspectRatio - targetAr) / targetAr;
+            const diff =
+              Math.abs(m.dimensions.aspectRatio - targetAr) / targetAr;
             return diff < 0.12;
           });
         }
@@ -1518,7 +1529,9 @@ export const convertMiroItemsToFiro = async (
           usedMediaEntries.add(chosen);
           mediaByGeometryKey.set(geoKey, chosen);
         } else if (candidates.length > 1) {
-          const unused = candidates.filter((c) => !usedMediaEntries.has(c.entry));
+          const unused = candidates.filter(
+            (c) => !usedMediaEntries.has(c.entry),
+          );
           const pool = unused.length > 0 ? unused : candidates;
           let best = pool[0];
           let bestDist = Infinity;
@@ -1610,7 +1623,8 @@ export const convertMiroItemsToFiro = async (
       created: Date.now(),
       updated: Date.now(),
       _miroIndex:
-        typeof item.exportIndex === "number" && Number.isFinite(item.exportIndex)
+        typeof item.exportIndex === "number" &&
+        Number.isFinite(item.exportIndex)
           ? item.exportIndex
           : i,
     };
@@ -2505,15 +2519,21 @@ export const convertMiroItemsToFiro = async (
           endY = eb.y + eb.height / 2;
         }
 
-        const hasStartAnchor = Boolean(sp || (startItemId && itemBoundsMap.has(String(startItemId))));
-        const hasEndAnchor = Boolean(ep || (endItemId && itemBoundsMap.has(String(endItemId))));
+        const hasStartAnchor = Boolean(
+          sp || (startItemId && itemBoundsMap.has(String(startItemId))),
+        );
+        const hasEndAnchor = Boolean(
+          ep || (endItemId && itemBoundsMap.has(String(endItemId))),
+        );
         const hasOwnCoords =
           (item.x != null && item.y != null) ||
           (item.position?.x != null && item.position?.y != null);
 
         // Skip completely unanchored connectors with no coordinates
         if (!hasStartAnchor && !hasEndAnchor && !hasOwnCoords) {
-          warnings.push(`Skipped unanchored connector with no coordinates (id: ${id})`);
+          warnings.push(
+            `Skipped unanchored connector with no coordinates (id: ${id})`,
+          );
           break;
         }
 
@@ -2664,7 +2684,9 @@ export const convertMiroItemsToFiro = async (
               ePos &&
               (Math.abs(ePos.y) < 0.05 || Math.abs(ePos.y - 1) < 0.05));
           const isVertical =
-            startVert || endVert || (!sPos && !ePos && Math.abs(dy) >= Math.abs(dx));
+            startVert ||
+            endVert ||
+            (!sPos && !ePos && Math.abs(dy) >= Math.abs(dx));
 
           if (Math.abs(dx) < 2 || Math.abs(dy) < 2) {
             points = [
@@ -2973,7 +2995,10 @@ export const convertMiroItemsToFiro = async (
           );
           const fontSize = Math.max(
             24,
-            Math.min(72, Math.round(Math.min(bounds.width, bounds.height) * 0.045)),
+            Math.min(
+              72,
+              Math.round(Math.min(bounds.width, bounds.height) * 0.045),
+            ),
           );
           const docGroupIds = [...itemGroupIds, `miro_pdf_${id}`];
           elements.push({
@@ -2982,7 +3007,10 @@ export const convertMiroItemsToFiro = async (
             type: "rectangle",
             backgroundColor: "#ffffff",
             strokeColor: "#c9ced6",
-            strokeWidth: Math.max(2, Math.round(Math.min(bounds.width, bounds.height) * 0.002)),
+            strokeWidth: Math.max(
+              2,
+              Math.round(Math.min(bounds.width, bounds.height) * 0.002),
+            ),
             roundness: { type: 3 },
             groupIds: docGroupIds,
             boundElements: [{ id: textId, type: "text" }],
@@ -2998,7 +3026,10 @@ export const convertMiroItemsToFiro = async (
             type: "rectangle",
             backgroundColor: "#f0f2f5",
             strokeColor: "#c9ced6",
-            strokeWidth: Math.max(2, Math.round(Math.min(bounds.width, bounds.height) * 0.002)),
+            strokeWidth: Math.max(
+              2,
+              Math.round(Math.min(bounds.width, bounds.height) * 0.002),
+            ),
             roundness: null,
             groupIds: docGroupIds,
             boundElements: [],
@@ -3338,7 +3369,9 @@ export const convertMiroItemsToFiro = async (
         itemCounts.total++;
         importReport.docsImported = (importReport.docsImported ?? 0) + 1;
         const rawDocContent = String(item.data?.content ?? item.content ?? "");
-        const contentType = String(item.data?.contentType ?? "markdown").toLowerCase();
+        const contentType = String(
+          item.data?.contentType ?? "markdown",
+        ).toLowerCase();
         const convertedDoc =
           contentType === "html"
             ? {
@@ -3348,8 +3381,14 @@ export const convertMiroItemsToFiro = async (
             : miroMarkdownToProseMirror(rawDocContent);
 
         const docTextId = `${id}_text`;
-        const padX = Math.max(24, Math.min(80, Math.round(bounds.width * 0.04)));
-        const padY = Math.max(24, Math.min(80, Math.round(bounds.height * 0.03)));
+        const padX = Math.max(
+          24,
+          Math.min(80, Math.round(bounds.width * 0.04)),
+        );
+        const padY = Math.max(
+          24,
+          Math.min(80, Math.round(bounds.height * 0.03)),
+        );
         const textWidth = Math.max(40, bounds.width - padX * 2);
         const fontSize = Math.max(
           14,
@@ -3430,7 +3469,10 @@ export const convertMiroItemsToFiro = async (
               "Miro Doc / Widget\n(content not exposed by Miro SDK)";
             const fontSize = Math.max(
               24,
-              Math.min(72, Math.round(Math.min(bounds.width, bounds.height) * 0.035)),
+              Math.min(
+                72,
+                Math.round(Math.min(bounds.width, bounds.height) * 0.035),
+              ),
             );
             elements.push({
               ...baseFields,

@@ -613,8 +613,7 @@ export const BoardHomeScreen: React.FC = () => {
               throw new Error(`Import failed: ${result.detail}`);
             }
             const read = doc.read();
-            const boardName =
-              payload.boardMeta?.name || "Imported Miro Board";
+            const boardName = payload.boardMeta?.name || "Imported Miro Board";
             await createBoard({
               id,
               name: boardName,

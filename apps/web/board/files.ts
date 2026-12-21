@@ -786,7 +786,9 @@ const importBoardFileInner = async (
       }
       if (hasTablesJson) {
         try {
-          const tablesText = new TextDecoder().decode(files.get("tables.json")!);
+          const tablesText = new TextDecoder().decode(
+            files.get("tables.json")!,
+          );
           const tablesJson = JSON.parse(tablesText);
           const rawTables = Array.isArray(tablesJson)
             ? tablesJson
@@ -1157,14 +1159,16 @@ const importBoardFileInner = async (
     const envelopeBoardTitle = isMiroEnvelope
       ? (parsedJson as { boardTitle?: string }).boardTitle
       : undefined;
-    const envelopeCapturedDocs = isMiroEnvelope &&
+    const envelopeCapturedDocs =
+      isMiroEnvelope &&
       Array.isArray((parsedJson as { capturedDocs?: unknown }).capturedDocs)
-      ? ((parsedJson as { capturedDocs: MiroCapturedDoc[] }).capturedDocs)
-      : undefined;
-    const envelopeCapturedTables = isMiroEnvelope &&
+        ? (parsedJson as { capturedDocs: MiroCapturedDoc[] }).capturedDocs
+        : undefined;
+    const envelopeCapturedTables =
+      isMiroEnvelope &&
       Array.isArray((parsedJson as { capturedTables?: unknown }).capturedTables)
-      ? ((parsedJson as { capturedTables: MiroCapturedTable[] }).capturedTables)
-      : undefined;
+        ? (parsedJson as { capturedTables: MiroCapturedTable[] }).capturedTables
+        : undefined;
     const mergedBoardMeta =
       deps?.miroRtbArchive?.board ??
       (envelopeBoardTitle ? { name: envelopeBoardTitle } : undefined);

@@ -129,8 +129,7 @@ export function readMiroTokens(
       accessToken: parsed.accessToken,
       refreshToken:
         typeof parsed.refreshToken === "string" ? parsed.refreshToken : null,
-      expiresAt:
-        typeof parsed.expiresAt === "number" ? parsed.expiresAt : null,
+      expiresAt: typeof parsed.expiresAt === "number" ? parsed.expiresAt : null,
       miroUserId:
         typeof parsed.miroUserId === "string" ? parsed.miroUserId : null,
       miroUserName:

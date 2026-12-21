@@ -61,7 +61,11 @@ export function isPrivateOrReservedIp(ip: string): boolean {
     if (lower === "::" || lower === "::1") {
       return true;
     }
-    if (lower.startsWith("fe80:") || lower.startsWith("fc") || lower.startsWith("fd")) {
+    if (
+      lower.startsWith("fe80:") ||
+      lower.startsWith("fc") ||
+      lower.startsWith("fd")
+    ) {
       return true;
     }
     if (lower.startsWith("ff")) {
@@ -77,7 +81,9 @@ export function isPrivateOrReservedIp(ip: string): boolean {
   return true;
 }
 
-export async function validateSafePublicUrl(rawUrl: string): Promise<URL | null> {
+export async function validateSafePublicUrl(
+  rawUrl: string,
+): Promise<URL | null> {
   let parsed: URL;
   try {
     parsed = new URL(rawUrl);
@@ -249,7 +255,9 @@ async function fetchHtmlSafely(startUrl: URL): Promise<{
         total += value.byteLength;
       }
       void reader.cancel().catch(() => {});
-      const html = new TextDecoder().decode(Buffer.concat(chunks).subarray(0, MAX_HTML_BYTES));
+      const html = new TextDecoder().decode(
+        Buffer.concat(chunks).subarray(0, MAX_HTML_BYTES),
+      );
       return { finalUrl: current, html };
     } finally {
       clearTimeout(timer);
@@ -291,7 +299,9 @@ export async function handleLinkPreviewRoute(
   }
   const safeUrl = await validateSafePublicUrl(rawUrl);
   if (!safeUrl) {
-    sendJson(res, 400, { error: "URL is invalid or points to a disallowed host." });
+    sendJson(res, 400, {
+      error: "URL is invalid or points to a disallowed host.",
+    });
     return;
   }
   const cacheKey = safeUrl.toString();

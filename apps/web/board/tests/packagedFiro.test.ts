@@ -278,10 +278,7 @@ describe("packaged .firo and multi-format import", () => {
     const encoder = new TextEncoder();
     const rtbFiles = new Map<string, Uint8Array>([
       ["meta.json", encoder.encode(JSON.stringify({ version: "1.0" }))],
-      [
-        "board.json",
-        encoder.encode(JSON.stringify({ name: "Legacy Board" })),
-      ],
+      ["board.json", encoder.encode(JSON.stringify({ name: "Legacy Board" }))],
       ["canvas.json", encoder.encode(JSON.stringify([]))],
       [
         "tables.json",

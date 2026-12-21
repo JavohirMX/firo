@@ -1287,7 +1287,9 @@ export const foldEditorElement = (
         hostname:
           typeof rawCard.hostname === "string" ? rawCard.hostname : defaultHost,
         title:
-          typeof rawCard.title === "string" ? rawCard.title : defaultHost || url,
+          typeof rawCard.title === "string"
+            ? rawCard.title
+            : defaultHost || url,
         description:
           typeof rawCard.description === "string" ? rawCard.description : null,
         faviconUrl:

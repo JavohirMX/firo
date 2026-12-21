@@ -1,4 +1,5 @@
 import { isMiroOAuthConfigured } from "../config.js";
+
 import {
   downloadImageSafely,
   exchangeAuthCode,
@@ -83,7 +84,10 @@ function sendPopupResultHtml(
   });
   const html = `<!doctype html><html><head><meta charset="utf-8"><title>Firo Miro Connect</title></head><body style="font-family:-apple-system,BlinkMacSystemFont,sans-serif;padding:32px;text-align:center;"><h3>${
     ok ? "Miro Connected" : "Connection Failed"
-  }</h3><p>${message.replace(/[<>]/g, "")}</p><script>if(window.opener){window.opener.postMessage(${payload},window.location.origin);window.close();}else{setTimeout(function(){window.location.href="/";},1200);}</script></body></html>`;
+  }</h3><p>${message.replace(
+    /[<>]/g,
+    "",
+  )}</p><script>if(window.opener){window.opener.postMessage(${payload},window.location.origin);window.close();}else{setTimeout(function(){window.location.href="/";},1200);}</script></body></html>`;
   res.writeHead(ok ? 200 : 400, {
     "Content-Type": "text/html; charset=utf-8",
     "Content-Length": Buffer.byteLength(html),
@@ -166,7 +170,9 @@ export async function handleMiroRoutes(
 
   if (pathname === "/api/miro/auth/start" && method === "GET") {
     if (!isMiroOAuthConfigured(config)) {
-      sendJson(res, 503, { error: "Miro OAuth is not configured on this server." });
+      sendJson(res, 503, {
+        error: "Miro OAuth is not configured on this server.",
+      });
       return true;
     }
     const state = generateOAuthState();
@@ -203,9 +209,12 @@ export async function handleMiroRoutes(
     const state = searchParams.get("state");
     const expectedState = readOAuthStateCookie(req.headers);
     if (!code || !verifyOAuthState(expectedState, state)) {
-      sendPopupResultHtml(res, false, "Invalid OAuth state. Please try again.", [
-        clearState,
-      ]);
+      sendPopupResultHtml(
+        res,
+        false,
+        "Invalid OAuth state. Please try again.",
+        [clearState],
+      );
       return true;
     }
     try {
@@ -218,7 +227,9 @@ export async function handleMiroRoutes(
         miroUserName: null,
       };
       const sessionCookie = saveMiroTokens(storage, config, userId, tokens);
-      const cookies = sessionCookie ? [clearState, sessionCookie] : [clearState];
+      const cookies = sessionCookie
+        ? [clearState, sessionCookie]
+        : [clearState];
       sendPopupResultHtml(
         res,
         true,
@@ -279,7 +290,9 @@ export async function handleMiroRoutes(
   if (pathname === "/api/miro/import" && method === "POST") {
     const ip = helpers.getClientIp(req);
     if (!authRateLimiter.check(ip)) {
-      sendJson(res, 429, { error: "Too many requests. Please try again later." });
+      sendJson(res, 429, {
+        error: "Too many requests. Please try again later.",
+      });
       return true;
     }
     if (!isMiroOAuthConfigured(config)) {
@@ -323,14 +336,20 @@ export async function handleMiroRoutes(
           const docItems = items.filter((it) => it.type === "doc_format");
           await mapWithConcurrency(docItems, CONCURRENCY, async (docItem) => {
             try {
-              const doc = await fetchDocFormat(accessToken, boardId, docItem.id);
+              const doc = await fetchDocFormat(
+                accessToken,
+                boardId,
+                docItem.id,
+              );
               docItem.data = {
                 ...(docItem.data ?? {}),
                 content: doc.content,
                 contentType: doc.contentType,
               };
             } catch {
-              warnings.push(`Could not fetch Miro Doc content (${docItem.id}).`);
+              warnings.push(
+                `Could not fetch Miro Doc content (${docItem.id}).`,
+              );
             }
           });
 
@@ -341,8 +360,11 @@ export async function handleMiroRoutes(
             CONCURRENCY,
             async (imgItem): Promise<MiroDownloadedMedia | null> => {
               const url = String(
-                (imgItem.data as { imageUrl?: string; url?: string } | undefined)
-                  ?.imageUrl ??
+                (
+                  imgItem.data as
+                    | { imageUrl?: string; url?: string }
+                    | undefined
+                )?.imageUrl ??
                   (imgItem.data as { url?: string } | undefined)?.url ??
                   "",
               );
@@ -374,7 +396,8 @@ export async function handleMiroRoutes(
     } catch (err) {
       const status = err instanceof MiroApiError ? err.status : 502;
       sendJson(res, status, {
-        error: err instanceof Error ? err.message : "Failed to import Miro board.",
+        error:
+          err instanceof Error ? err.message : "Failed to import Miro board.",
       });
     }
     return true;

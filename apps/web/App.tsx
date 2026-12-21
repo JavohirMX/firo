@@ -4758,8 +4758,8 @@ const ExcalidrawWrapper = () => {
             }}
           >
             <span>
-              <strong>Could not load saved board.</strong> Autosave is paused
-              so your original stored data is protected. ({restoreFailure})
+              <strong>Could not load saved board.</strong> Autosave is paused so
+              your original stored data is protected. ({restoreFailure})
             </span>
             <span style={{ display: "inline-flex", gap: "8px" }}>
               <button

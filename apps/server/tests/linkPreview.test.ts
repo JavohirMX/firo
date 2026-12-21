@@ -23,10 +23,13 @@ describe("link preview SSRF guard and metadata parser", () => {
 
   it("rejects non-HTTP(S) and localhost URLs", async () => {
     expect(await validateSafePublicUrl("file:///etc/passwd")).toBeNull();
+    // eslint-disable-next-line no-script-url
     expect(await validateSafePublicUrl("javascript:alert(1)")).toBeNull();
     expect(await validateSafePublicUrl("http://localhost:8080/")).toBeNull();
     expect(await validateSafePublicUrl("http://127.0.0.1/secret")).toBeNull();
-    expect(await validateSafePublicUrl("http://169.254.169.254/latest")).toBeNull();
+    expect(
+      await validateSafePublicUrl("http://169.254.169.254/latest"),
+    ).toBeNull();
   });
 
   it("extracts OpenGraph title, description, image, and favicon with entity decoding", () => {
@@ -48,7 +51,9 @@ describe("link preview SSRF guard and metadata parser", () => {
     expect(meta.hostname).toBe("scholar.google.com");
     expect(meta.title).toBe("Google Scholar & Papers");
     expect(meta.description).toBe('Search scholarly literature "fast".');
-    expect(meta.previewImageUrl).toBe("https://scholar.google.com/assets/preview.png");
+    expect(meta.previewImageUrl).toBe(
+      "https://scholar.google.com/assets/preview.png",
+    );
     expect(meta.faviconUrl).toBe("https://scholar.google.com/fav.png");
   });
 });

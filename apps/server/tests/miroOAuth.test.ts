@@ -31,32 +31,50 @@ describe("Miro OAuth helpers", () => {
   it("verifies OAuth CSRF state safely", () => {
     const state = generateOAuthState();
     expect(verifyOAuthState(state, state)).toBe(true);
-    expect(verifyOAuthState(state, state + "x")).toBe(false);
+    expect(verifyOAuthState(state, `${state}x`)).toBe(false);
     expect(verifyOAuthState(state, null)).toBe(false);
     expect(verifyOAuthState(null, state)).toBe(false);
   });
 
   it("extracts Miro board IDs from full URLs and raw IDs", () => {
+    expect(extractMiroBoardId("https://miro.com/app/board/uXjVO123abc=/")).toBe(
+      "uXjVO123abc=",
+    );
     expect(
-      extractMiroBoardId("https://miro.com/app/board/uXjVO123abc=/"),
-    ).toBe("uXjVO123abc=");
-    expect(
-      extractMiroBoardId("https://miro.com/app/board/uXjVO123abc=/?moveToWidget=1"),
+      extractMiroBoardId(
+        "https://miro.com/app/board/uXjVO123abc=/?moveToWidget=1",
+      ),
     ).toBe("uXjVO123abc=");
     expect(extractMiroBoardId("uXjVO123abc=")).toBe("uXjVO123abc=");
     expect(extractMiroBoardId("")).toBeNull();
-    expect(extractMiroBoardId("https://evil.example.com/not-a-board")).toBeNull();
+    expect(
+      extractMiroBoardId("https://evil.example.com/not-a-board"),
+    ).toBeNull();
   });
 
   it("allows only documented Miro HTTPS image hosts (SSRF guard)", () => {
-    expect(isAllowedMiroImageUrl("https://api.miro.com/v2/boards/abc/images/1")).toBe(true);
-    expect(isAllowedMiroImageUrl("https://mirostatic.com/preview.png")).toBe(true);
-    expect(isAllowedMiroImageUrl("https://s3.amazonaws.com/miro-bucket/img.png")).toBe(true);
+    expect(
+      isAllowedMiroImageUrl("https://api.miro.com/v2/boards/abc/images/1"),
+    ).toBe(true);
+    expect(isAllowedMiroImageUrl("https://mirostatic.com/preview.png")).toBe(
+      true,
+    );
+    expect(
+      isAllowedMiroImageUrl("https://s3.amazonaws.com/miro-bucket/img.png"),
+    ).toBe(true);
 
-    expect(isAllowedMiroImageUrl("http://api.miro.com/insecure.png")).toBe(false);
-    expect(isAllowedMiroImageUrl("https://169.254.169.254/latest/meta-data")).toBe(false);
-    expect(isAllowedMiroImageUrl("https://localhost:8080/internal")).toBe(false);
-    expect(isAllowedMiroImageUrl("https://evil.example.com/img.png")).toBe(false);
+    expect(isAllowedMiroImageUrl("http://api.miro.com/insecure.png")).toBe(
+      false,
+    );
+    expect(
+      isAllowedMiroImageUrl("https://169.254.169.254/latest/meta-data"),
+    ).toBe(false);
+    expect(isAllowedMiroImageUrl("https://localhost:8080/internal")).toBe(
+      false,
+    );
+    expect(isAllowedMiroImageUrl("https://evil.example.com/img.png")).toBe(
+      false,
+    );
   });
 
   it("reports isMiroOAuthConfigured accurately", () => {

@@ -55,7 +55,9 @@ export async function listMiroBoards(
   const res = await fetch(`/api/miro/boards${qs}`, { credentials: "include" });
   if (!res.ok) {
     const body = (await res.json().catch(() => ({}))) as { error?: string };
-    throw new Error(body.error ?? `Failed to list Miro boards (${res.status}).`);
+    throw new Error(
+      body.error ?? `Failed to list Miro boards (${res.status}).`,
+    );
   }
   const data = (await res.json()) as { boards?: MiroBoardListItem[] };
   return data.boards ?? [];

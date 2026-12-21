@@ -293,9 +293,8 @@ export const MiroImportModal: React.FC<MiroImportModalProps> = ({
           Chrome, Safari, Firefox, and Edge). Then open your Miro board and
           click the bookmark to download <code>*.firo.json</code> with exact
           media hashes and any rendered Docs/Tables. For unopened Docs or
-          Tables, open them and click{" "}
-          <strong>Capture open Doc/Table</strong> in the floating HUD before
-          downloading again.
+          Tables, open them and click <strong>Capture open Doc/Table</strong> in
+          the floating HUD before downloading again.
         </p>
         <div className="firo-miro-modal__bookmarklet-row">
           <a

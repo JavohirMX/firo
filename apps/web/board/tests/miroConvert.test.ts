@@ -1998,9 +1998,7 @@ describe("Miro conversion", () => {
       expect(order.indexOf("shape-small")).toBeLessThan(
         order.indexOf("sticky-1"),
       );
-      expect(order.indexOf("sticky-1")).toBeLessThan(
-        order.indexOf("text-top"),
-      );
+      expect(order.indexOf("sticky-1")).toBeLessThan(order.indexOf("text-top"));
     });
 
     it("renders PDF document items as labelled placeholder cards instead of broken images", async () => {
@@ -2061,7 +2059,11 @@ describe("Miro conversion", () => {
         {
           id: "conn-dangling",
           type: "connector",
-          start: { item: "tbl-1", position: { x: 0.5, y: 1 }, snapTo: "bottom" },
+          start: {
+            item: "tbl-1",
+            position: { x: 0.5, y: 1 },
+            snapTo: "bottom",
+          },
           end: undefined,
           x: undefined,
           y: undefined,

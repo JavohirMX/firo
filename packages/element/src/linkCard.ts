@@ -42,8 +42,7 @@ export const getLinkCardData = (element: {
         : typeof obj.hostname === "string"
         ? obj.hostname
         : obj.url,
-    description:
-      typeof obj.description === "string" ? obj.description : null,
+    description: typeof obj.description === "string" ? obj.description : null,
     faviconUrl: typeof obj.faviconUrl === "string" ? obj.faviconUrl : null,
     previewImageUrl:
       typeof obj.previewImageUrl === "string" ? obj.previewImageUrl : null,
@@ -89,7 +88,10 @@ function wrapTextClamped(
       lines.push(current);
       if (lines.length === maxLines) {
         let last = lines[maxLines - 1];
-        while (last.length > 1 && ctx.measureText(`${last}…`).width > maxWidth) {
+        while (
+          last.length > 1 &&
+          ctx.measureText(`${last}…`).width > maxWidth
+        ) {
           last = last.slice(0, -1).trimEnd();
         }
         lines[maxLines - 1] = `${last}…`;
@@ -112,7 +114,10 @@ export function renderLinkCard(
     return;
   }
 
-  const radius = Math.max(8, Math.min(28, Math.round(Math.min(width, height) * 0.045)));
+  const radius = Math.max(
+    8,
+    Math.min(28, Math.round(Math.min(width, height) * 0.045)),
+  );
   const padX = Math.max(16, Math.round(width * 0.055));
   const padY = Math.max(14, Math.round(height * 0.055));
   const innerW = Math.max(40, width - padX * 2);
@@ -144,12 +149,21 @@ export function renderLinkCard(
   // Monogram circle
   ctx.fillStyle = "#eef2ff";
   ctx.beginPath();
-  ctx.arc(padX + badgeSize / 2, badgeY + headerH / 2, badgeSize / 2, 0, Math.PI * 2);
+  ctx.arc(
+    padX + badgeSize / 2,
+    badgeY + headerH / 2,
+    badgeSize / 2,
+    0,
+    Math.PI * 2,
+  );
   ctx.fill();
 
   const initial = (data.hostname || "?").trim().charAt(0).toUpperCase() || "?";
   ctx.fillStyle = "#3b5bdb";
-  ctx.font = `700 ${Math.max(10, Math.round(badgeSize * 0.48))}px ${FONT_STACK}`;
+  ctx.font = `700 ${Math.max(
+    10,
+    Math.round(badgeSize * 0.48),
+  )}px ${FONT_STACK}`;
   ctx.textAlign = "center";
   ctx.textBaseline = "middle";
   ctx.fillText(initial, padX + badgeSize / 2, badgeY + headerH / 2 + 1);
@@ -158,7 +172,14 @@ export function renderLinkCard(
   const btnSize = Math.round(headerH * 0.9);
   const btnX = width - padX - btnSize;
   const btnY = badgeY + (headerH - btnSize) / 2;
-  drawRoundedRect(ctx, btnX, btnY, btnSize, btnSize, Math.round(btnSize * 0.22));
+  drawRoundedRect(
+    ctx,
+    btnX,
+    btnY,
+    btnSize,
+    btnSize,
+    Math.round(btnSize * 0.22),
+  );
   ctx.fillStyle = "#f1f3f5";
   ctx.fill();
   ctx.fillStyle = "#495057";
