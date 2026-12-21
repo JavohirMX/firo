@@ -827,6 +827,76 @@ export class FiroDoc {
     // `openBoard` does not make callers wait for the stored state.
   }
 
+  /**
+   * Replace the entire document contents atomically in a single `LOAD_ORIGIN`
+   * transaction.
+   *
+   * Unlike clearing in one transaction and calling `load()` in a second, this
+   * never exposes an intermediate empty state to subscribers, `BoardSync`,
+   * autosave, or sync providers.
+   */
+  replace(board: BoardImport): void {
+    const mutations: Mutation[] = [];
+
+    for (const element of board.elements) {
+      mutations.push({
+        kind: "createElement",
+        element: element as FiroElement,
+      });
+    }
+    for (const collection of board.collections) {
+      mutations.push({
+        kind: "createCollection",
+        collection: collection as Collection,
+      });
+    }
+    for (const record of board.records) {
+      mutations.push({
+        kind: "createRecord",
+        record: record as FiroRecord,
+      });
+    }
+    for (const comment of board.comments ?? []) {
+      mutations.push({
+        kind: "createCommentThread",
+        thread: comment as CommentThread,
+      });
+    }
+    if (board.meta && Object.keys(board.meta).length) {
+      mutations.push({ kind: "setMeta", entries: board.meta });
+    }
+
+    this.guard.run(() =>
+      this.rawYdoc.transact(() => {
+        this.nodes.elements.clear();
+        if (this.nodes.elementOrder.length > 0) {
+          this.nodes.elementOrder.delete(0, this.nodes.elementOrder.length);
+        }
+        this.nodes.collections.clear();
+        this.nodes.records.clear();
+        if (this.nodes.recordOrder.length > 0) {
+          this.nodes.recordOrder.delete(0, this.nodes.recordOrder.length);
+        }
+        this.nodes.comments.clear();
+        this.nodes.meta.clear();
+
+        for (const mutation of mutations) {
+          applyMutation(this.nodes, mutation);
+        }
+        if (board.elementOrder?.length) {
+          this.nodes.elementOrder.delete(0, this.nodes.elementOrder.length);
+          this.nodes.elementOrder.insert(
+            0,
+            [...board.elementOrder, ...this.nodes.elements.keys()].filter(
+              (id, index, all) => all.indexOf(id) === index,
+            ),
+          );
+        }
+        repairElementIndices(this.nodes);
+      }, LOAD_ORIGIN),
+    );
+  }
+
   /* ---------------------------------------------------------------------- */
   /* Undo                                                                    */
   /* ---------------------------------------------------------------------- */

@@ -268,8 +268,11 @@ import {
   boardElements,
   boardRestored,
   commitBoard,
+  getLastRestoreFailure,
   refreshBoard,
+  subscribeRestoreFailure,
 } from "./board/board";
+import { readRawSavedBoard } from "./board/storage";
 
 import {
   facilitatorActions,
@@ -3154,6 +3157,37 @@ const ExcalidrawWrapper = () => {
    * ADR-0035 section 3: version history lives in the activity dock's
    * Versions tab now; the 640-wide modal is retired.
    */
+  const [restoreFailure, setRestoreFailure] = useState<string | null>(() =>
+    getLastRestoreFailure(),
+  );
+
+  useEffect(() => {
+    return subscribeRestoreFailure(setRestoreFailure);
+  }, []);
+
+  const handleDownloadRawBackup = useCallback(async () => {
+    const boardId =
+      (boardDoc().read().meta?.id as string | undefined) ||
+      getActiveBoard()?.id ||
+      "default";
+    const raw = await readRawSavedBoard(boardId);
+    if (!raw) {
+      excalidrawAPI?.setToast({
+        message: "No raw backup data found in browser storage for this board.",
+      });
+      return;
+    }
+    const blob = new Blob([raw], { type: "application/json" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `board-${boardId}-raw-backup.json`;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    URL.revokeObjectURL(url);
+  }, [excalidrawAPI]);
+
   const handleMenuVersionHistory = useCallback(() => {
     setActivityScope("versions");
     setOpenDockPanel("activity");
@@ -4708,6 +4742,39 @@ const ExcalidrawWrapper = () => {
         {localStorageQuotaExceeded && (
           <div className="alert alert--danger">
             {t("alerts.localStorageQuotaExceeded")}
+          </div>
+        )}
+        {restoreFailure && (
+          <div
+            className="alert alert--danger"
+            role="alert"
+            data-testid="restore-failure-banner"
+            style={{
+              display: "flex",
+              alignItems: "center",
+              justifyContent: "space-between",
+              gap: "12px",
+              flexWrap: "wrap",
+            }}
+          >
+            <span>
+              <strong>Could not load saved board.</strong> Autosave is paused
+              so your original stored data is protected. ({restoreFailure})
+            </span>
+            <span style={{ display: "inline-flex", gap: "8px" }}>
+              <button
+                type="button"
+                onClick={() => void handleDownloadRawBackup()}
+              >
+                Download raw backup
+              </button>
+              <button type="button" onClick={handleMenuVersionHistory}>
+                Open Version History
+              </button>
+              <button type="button" onClick={() => setRestoreFailure(null)}>
+                Dismiss
+              </button>
+            </span>
           </div>
         )}
         {latestShareableLink && (

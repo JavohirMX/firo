@@ -148,9 +148,55 @@ export interface BoardRevision {
   id: string;
   timestamp: number;
   elementCount: number;
+  liveElementCount?: number;
+  deletedElementCount?: number;
   label?: string;
   payload: string;
 }
+
+/** Count total, live (`isDeleted !== true`), and deleted tombstone elements. */
+export const countElements = (
+  elements: readonly { isDeleted?: boolean }[],
+): { total: number; live: number; deleted: number } => {
+  let live = 0;
+  for (const element of elements) {
+    if (element?.isDeleted !== true) {
+      live += 1;
+    }
+  }
+  return { total: elements.length, live, deleted: elements.length - live };
+};
+
+/**
+ * Return total/live/deleted element counts for a revision.
+ * Uses stored metadata when present and falls back to parsing `payload` for
+ * legacy snapshots that only recorded `elementCount`.
+ */
+export const getRevisionCounts = (
+  rev: BoardRevision,
+): { total: number; live: number; deleted: number } => {
+  if (
+    typeof rev.liveElementCount === "number" &&
+    typeof rev.deletedElementCount === "number"
+  ) {
+    return {
+      total: rev.elementCount,
+      live: rev.liveElementCount,
+      deleted: rev.deletedElementCount,
+    };
+  }
+  try {
+    const parsed = JSON.parse(rev.payload) as {
+      elements?: { isDeleted?: boolean }[];
+    };
+    if (Array.isArray(parsed.elements)) {
+      return countElements(parsed.elements);
+    }
+  } catch {
+    // Fallback to stored elementCount if payload cannot be parsed
+  }
+  return { total: rev.elementCount, live: rev.elementCount, deleted: 0 };
+};
 
 export const MAX_REVISIONS = 10;
 export const SNAPSHOT_INTERVAL_MS = 30000;
@@ -328,6 +374,34 @@ export const saveBoard = async (doc: FiroDoc): Promise<SaveResult> => {
     };
   }
 
+  const counts = countElements(doc.read().elements);
+  // Guard against overwriting a previously live board with an empty or
+  // all-tombstoned doc: preserve the prior payload as a labelled safety
+  // snapshot first so recovery is always possible even after an accidental wipe.
+  if (counts.live === 0) {
+    try {
+      const previousPayload = await storedBoard();
+      if (previousPayload !== undefined) {
+        const parsed = JSON.parse(previousPayload) as {
+          elements?: { isDeleted?: boolean }[];
+        };
+        if (Array.isArray(parsed.elements)) {
+          const prevCounts = countElements(parsed.elements);
+          if (prevCounts.live > 0) {
+            await saveRawBoardRevision(
+              activeBoardId,
+              previousPayload,
+              prevCounts,
+              "Before clear",
+            );
+          }
+        }
+      }
+    } catch {
+      // Never block saving if inspecting the previous payload fails
+    }
+  }
+
   try {
     await set(payloadKey(activeBoardId), payload, boardStore);
   } catch (error) {
@@ -351,14 +425,13 @@ export const saveBoard = async (doc: FiroDoc): Promise<SaveResult> => {
     });
   }
 
-  const elementCount = doc.read().elements.length;
   const lastTime = lastSnapshotTimes.get(activeBoardId) ?? 0;
   const lastCount = lastSnapshotElementCounts.get(activeBoardId) ?? -1;
 
   if (
-    elementCount > 0 &&
+    counts.live > 0 &&
     (now - lastTime >= SNAPSHOT_INTERVAL_MS ||
-      (elementCount !== lastCount && lastTime === 0))
+      (counts.live !== lastCount && lastTime === 0))
   ) {
     await saveBoardRevision(doc, activeBoardId);
   }
@@ -378,11 +451,15 @@ export const restoreBoard = async (doc: FiroDoc): Promise<RestoreResult> => {
   let payload: string | undefined;
   try {
     payload = await storedBoard();
-  } catch {
-    // Storage itself is unreachable. Not the same as "nothing stored": a board may
-    // well exist and simply not be readable right now, so the autosave is left
-    // armed rather than disarmed on a transient error.
-    return { status: "empty" };
+  } catch (error) {
+    // Storage itself is unreachable or locked transiently. A board may still
+    // exist under this key, so disarm autosave until storage can be read or
+    // the user explicitly clears the saved board.
+    restoreFailed = true;
+    return {
+      status: "failed",
+      detail: error instanceof Error ? error.message : String(error),
+    };
   }
 
   if (payload === undefined) {
@@ -425,6 +502,20 @@ const storedBoard = (): Promise<string | undefined> =>
     string | undefined
   >;
 
+/** Read the exact raw JSON string currently saved for a board without mutating state. */
+export const readRawSavedBoard = async (
+  boardId?: string,
+): Promise<string | undefined> => {
+  try {
+    return (await get<string>(
+      payloadKey(boardId ?? activeBoardId),
+      boardStore,
+    )) as string | undefined;
+  } catch {
+    return undefined;
+  }
+};
+
 /** Whether anything has been autosaved. Cheap, and safe to call before a restore. */
 export const hasSavedBoard = async (): Promise<boolean> => {
   try {
@@ -457,6 +548,62 @@ export const getBoardRevisions = async (
 };
 
 /**
+ * Save a pre-serialized payload as a revision snapshot, enforcing MAX_REVISIONS
+ * while preserving at least the most recent revision with live elements.
+ */
+const saveRawBoardRevision = async (
+  targetId: string,
+  payload: string,
+  counts: { total: number; live: number; deleted: number },
+  label?: string,
+): Promise<BoardRevision | null> => {
+  const now = Date.now();
+  const timestamp = Math.max(now, lastRevisionTimestamp + 1);
+  lastRevisionTimestamp = timestamp;
+
+  const id = `rev_${timestamp}_${Math.random().toString(36).slice(2, 8)}`;
+  const revision: BoardRevision = {
+    id,
+    timestamp,
+    elementCount: counts.total,
+    liveElementCount: counts.live,
+    deletedElementCount: counts.deleted,
+    ...(label !== undefined ? { label } : {}),
+    payload,
+  };
+
+  const key = snapshotsKey(targetId);
+  try {
+    const existing = (await get<BoardRevision[]>(key, boardStore)) ?? [];
+    const list = Array.isArray(existing) ? existing : [];
+    const updated = [...list, revision];
+    while (updated.length > MAX_REVISIONS) {
+      // Prefer evicting the oldest empty/all-tombstoned snapshot before
+      // evicting the last snapshot with live elements.
+      const emptyIndex = updated.findIndex(
+        (r) => getRevisionCounts(r).live === 0,
+      );
+      const liveCount = updated.filter(
+        (r) => getRevisionCounts(r).live > 0,
+      ).length;
+      if (emptyIndex !== -1 && (liveCount <= 1 || emptyIndex === 0)) {
+        updated.splice(emptyIndex, 1);
+      } else {
+        updated.shift();
+      }
+    }
+    await set(key, updated, boardStore);
+
+    lastSnapshotTimes.set(targetId, now);
+    lastSnapshotElementCounts.set(targetId, counts.live);
+
+    return revision;
+  } catch {
+    return null;
+  }
+};
+
+/**
  * Save an explicit revision snapshot of the document, enforcing the rolling limit of 10.
  */
 export const saveBoardRevision = async (
@@ -472,37 +619,8 @@ export const saveBoardRevision = async (
     return null;
   }
 
-  const elements = doc.read().elements;
-  const now = Date.now();
-  const timestamp = Math.max(now, lastRevisionTimestamp + 1);
-  lastRevisionTimestamp = timestamp;
-
-  const id = `rev_${timestamp}_${Math.random().toString(36).slice(2, 8)}`;
-  const revision: BoardRevision = {
-    id,
-    timestamp,
-    elementCount: elements.length,
-    ...(label !== undefined ? { label } : {}),
-    payload,
-  };
-
-  const key = snapshotsKey(targetId);
-  try {
-    const existing = (await get<BoardRevision[]>(key, boardStore)) ?? [];
-    const list = Array.isArray(existing) ? existing : [];
-    const updated = [...list, revision];
-    if (updated.length > MAX_REVISIONS) {
-      updated.splice(0, updated.length - MAX_REVISIONS);
-    }
-    await set(key, updated, boardStore);
-
-    lastSnapshotTimes.set(targetId, now);
-    lastSnapshotElementCounts.set(targetId, elements.length);
-
-    return revision;
-  } catch {
-    return null;
-  }
+  const counts = countElements(doc.read().elements);
+  return saveRawBoardRevision(targetId, payload, counts, label);
 };
 
 /**
@@ -512,6 +630,7 @@ export const restoreBoardRevision = async (
   doc: FiroDoc,
   revisionId: string,
   boardId?: string,
+  options?: { saveBeforeRestore?: boolean; resurrectDeleted?: boolean },
 ): Promise<RestoreResult> => {
   if (!canDriveSession()) {
     return { status: "failed", detail: "This board is read-only" };
@@ -540,41 +659,64 @@ export const restoreBoardRevision = async (
     };
   }
 
-  if (typeof doc.getRawYDoc === "function") {
-    const rawYdoc = doc.getRawYDoc();
-    rawYdoc.transact(() => {
-      rawYdoc.getMap("elements").clear();
-      const order = rawYdoc.getArray("elementOrder");
-      if (order.length > 0) {
-        order.delete(0, order.length);
+  // Capture the current state in memory *after* locating and validating the
+  // target revision, and persist it *after* replacing — otherwise saving
+  // "Before restore" into a full 10-item rolling list evicts the oldest
+  // revision (index 0) before it can be restored ("Revision ... not found").
+  let beforeRestorePayload: string | null = null;
+  let beforeRestoreCounts = { total: 0, live: 0, deleted: 0 };
+  if (options?.saveBeforeRestore) {
+    const currentSnapshot = doc.read();
+    beforeRestoreCounts = countElements(currentSnapshot.elements);
+    if (beforeRestoreCounts.live > 0) {
+      try {
+        beforeRestorePayload = JSON.stringify(serializeBoard(currentSnapshot));
+      } catch {
+        beforeRestorePayload = null;
       }
-      rawYdoc.getMap("collections").clear();
-      rawYdoc.getMap("records").clear();
-      const recordOrder = rawYdoc.getArray("recordOrder");
-      if (recordOrder.length > 0) {
-        recordOrder.delete(0, recordOrder.length);
-      }
-      rawYdoc.getMap("comments").clear();
-    });
+    }
   }
 
-  doc.load({
-    elements: loaded.elements,
+  const finalElements = options?.resurrectDeleted
+    ? loaded.elements.map((el) => ({ ...el, isDeleted: false }))
+    : loaded.elements;
+
+  const boardImport = {
+    elements: finalElements,
     collections: loaded.collections,
     records: loaded.records,
     comments: loaded.comments,
     elementOrder: loaded.elementOrder,
     meta: loaded.meta,
-  });
+  };
+
+  if (typeof doc.replace === "function") {
+    doc.replace(boardImport);
+  } else {
+    doc.load(boardImport);
+  }
+
+  const persistedPayload = options?.resurrectDeleted
+    ? JSON.stringify(serializeBoard(boardImport))
+    : revision.payload;
 
   try {
-    await set(payloadKey(targetId), revision.payload, boardStore);
+    await set(payloadKey(targetId), persistedPayload, boardStore);
     restoreFailed = false;
   } catch {
     // Non-fatal if setting active payload fails
   }
 
-  return { status: "restored", elements: loaded.elements.length };
+  if (beforeRestorePayload !== null) {
+    await saveRawBoardRevision(
+      targetId,
+      beforeRestorePayload,
+      beforeRestoreCounts,
+      "Before restore",
+    );
+  }
+
+  return { status: "restored", elements: finalElements.length };
 };
 
 /**

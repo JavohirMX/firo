@@ -147,12 +147,40 @@ const registerFacilitatorActionsOnce = (api: ExcalidrawImperativeAPI): void => {
  * A second call returns the same promise rather than restoring twice: two restores
  * would load the board twice and race the autosave.
  */
+export type BoardRestoreState = "pending" | "ready" | "failed";
+
 let restoreOnce: Promise<RestoreResult> | null = null;
+let restoreState: BoardRestoreState = "pending";
+let lastRestoreFailure: string | null = null;
+let hasLocalEditSinceRestore = false;
+const restoreFailureListeners = new Set<(detail: string | null) => void>();
+
+export const getRestoreState = (): BoardRestoreState => restoreState;
+export const getLastRestoreFailure = (): string | null => lastRestoreFailure;
+
+export const subscribeRestoreFailure = (
+  listener: (detail: string | null) => void,
+): (() => void) => {
+  restoreFailureListeners.add(listener);
+  listener(lastRestoreFailure);
+  return () => {
+    restoreFailureListeners.delete(listener);
+  };
+};
+
+const notifyRestoreFailure = (detail: string | null): void => {
+  lastRestoreFailure = detail;
+  for (const listener of restoreFailureListeners) {
+    listener(detail);
+  }
+};
 
 export const boardRestored = (): Promise<RestoreResult> => {
   if (restoreOnce === null) {
     restoreOnce = restoreBoard(doc).then((result) => {
       if (result.status === "failed") {
+        restoreState = "failed";
+        notifyRestoreFailure(result.detail);
         /*
          * Loudly, and on purpose. A board that cannot be read back leaves an empty
          * canvas that looks exactly like an empty board, and the person has no way to
@@ -165,6 +193,10 @@ export const boardRestored = (): Promise<RestoreResult> => {
             `canvas will open empty. The stored board has been left in place so it ` +
             `can be recovered.`,
         );
+      } else {
+        restoreState = "ready";
+        hasLocalEditSinceRestore = false;
+        notifyRestoreFailure(null);
       }
       return result;
     });
@@ -187,6 +219,9 @@ export const boardRestored = (): Promise<RestoreResult> => {
 const AUTOSAVE_DELAY_MS = 400;
 
 const autosave = debounce(() => {
+  if (restoreState !== "ready") {
+    return;
+  }
   void saveBoard(doc).then((result) => {
     if (!result.ok && result.detail) {
       /*
@@ -202,7 +237,12 @@ const autosave = debounce(() => {
   });
 }, AUTOSAVE_DELAY_MS);
 
-doc.onUpdate(autosave);
+doc.onUpdate(() => {
+  if (restoreState === "ready") {
+    hasLocalEditSinceRestore = true;
+  }
+  autosave();
+});
 
 /**
  * Write the board out now rather than in a moment.
@@ -211,8 +251,16 @@ doc.onUpdate(autosave);
  * never fire. `pagehide` is the reliable event — `beforeunload` is not fired on
  * mobile — and `visibilitychange` covers a tab that is switched away on a device
  * which then freezes it, which is the ordinary way the last edit gets lost.
+ *
+ * Strictly gated on `restoreState === "ready"` and `hasLocalEditSinceRestore`:
+ * hiding or closing a tab while IndexedDB is still loading (or after a failed
+ * restore, or without touching the board) must NEVER overwrite a saved board
+ * with an empty document.
  */
 const flushBoard = (): void => {
+  if (restoreState !== "ready" || !hasLocalEditSinceRestore) {
+    return;
+  }
   void saveBoard(doc);
 };
 

@@ -1,10 +1,12 @@
 import React, { useEffect, useState, useCallback, useRef } from "react";
 import { RestoreIcon, DownloadIcon, ClockIcon, PlusIcon } from "@firo/ui";
 
-import type { FiroDoc } from "@firo/doc";
+import { createFiroDoc, getAssetBytes, type FiroDoc } from "@firo/doc";
+import { loadBoard } from "@firo/schema";
 
 import {
   getBoardRevisions,
+  getRevisionCounts,
   restoreBoardRevision,
   saveBoardRevision,
   isStoragePersisted,
@@ -12,6 +14,7 @@ import {
   type BoardRevision,
   getActiveBoardId,
 } from "../board/storage";
+import { downloadBoard, exportPackagedBoard } from "../board/files";
 import { boardDoc, refreshBoard } from "../board/board";
 
 import { canDriveSession } from "../board/facilitator";
@@ -94,7 +97,7 @@ export const VersionsPanel: React.FC<VersionsPanelProps> = ({
   const [restoringId, setRestoringId] = useState<string | null>(null);
   const [notification, setNotification] = useState<{
     message: string;
-    type: "success" | "error";
+    type: "success" | "warning" | "error";
   } | null>(null);
 
   const mayRestore = readOnlyRole !== "viewer" && readOnlyRole !== "commenter";
@@ -127,7 +130,10 @@ export const VersionsPanel: React.FC<VersionsPanelProps> = ({
     void loadData();
   }, [loadData]);
 
-  const handleRestore = async (rev: BoardRevision) => {
+  const handleRestore = async (
+    rev: BoardRevision,
+    resurrectDeleted = false,
+  ) => {
     if (!canRestore()) {
       return;
     }
@@ -135,19 +141,22 @@ export const VersionsPanel: React.FC<VersionsPanelProps> = ({
       setRestoringId(rev.id);
       const targetDoc = doc ?? boardDoc();
       // Reversible restore (ADR-0035 section 3): park the current state as
-      // a labelled revision first, so restoring never destroys work.
-      await saveBoardRevision(targetDoc, targetBoardId, "Before restore");
-      if (!canRestore()) {
-        return;
-      }
-      const res = await restoreBoardRevision(targetDoc, rev.id, targetBoardId);
+      // a labelled revision *inside* restoreBoardRevision after locating and
+      // validating rev.id, so restoring the oldest revision in a full 10-item
+      // window never self-evicts the revision being restored.
+      const res = await restoreBoardRevision(targetDoc, rev.id, targetBoardId, {
+        saveBeforeRestore: true,
+        resurrectDeleted,
+      });
       if (res.status === "restored") {
         refreshBoard();
         onRestore?.();
         setNotification({
-          message: `Successfully restored version from ${formatRelativeTime(
-            rev.timestamp,
-          )}`,
+          message: resurrectDeleted
+            ? `Recovered ${res.elements} deleted elements`
+            : `Successfully restored version from ${formatRelativeTime(
+                rev.timestamp,
+              )}`,
           type: "success",
         });
         const updated = await getBoardRevisions(targetBoardId);
@@ -170,25 +179,74 @@ export const VersionsPanel: React.FC<VersionsPanelProps> = ({
     }
   };
 
-  const handleDownload = (rev: BoardRevision) => {
+  const downloadRawJson = (rev: BoardRevision, filename: string) => {
+    const blob = new Blob([rev.payload], { type: "application/json" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = filename;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    URL.revokeObjectURL(url);
+  };
+
+  const handleDownload = async (rev: BoardRevision) => {
+    const dateStr = new Date(rev.timestamp).toISOString().replace(/[:.]/g, "-");
+    const filename = `board-${targetBoardId}-${dateStr}.firo`;
     try {
-      const blob = new Blob([rev.payload], { type: "application/json" });
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement("a");
-      a.href = url;
-      const dateStr = new Date(rev.timestamp)
-        .toISOString()
-        .replace(/[:.]/g, "-");
-      a.download = `board-${targetBoardId}-${dateStr}.firo`;
-      document.body.appendChild(a);
-      a.click();
-      document.body.removeChild(a);
-      URL.revokeObjectURL(url);
+      const loaded = loadBoard(JSON.parse(rev.payload));
+      const hasLiveImages = loaded.elements.some(
+        (el) =>
+          el.type === "image" &&
+          el.isDeleted !== true &&
+          (el as { fileId?: string | null }).fileId != null,
+      );
+
+      if (hasLiveImages) {
+        const tempDoc = createFiroDoc();
+        tempDoc.load({
+          elements: loaded.elements,
+          collections: loaded.collections,
+          records: loaded.records,
+          comments: loaded.comments,
+          elementOrder: loaded.elementOrder,
+          meta: loaded.meta,
+        });
+        const packaged = await exportPackagedBoard(tempDoc, {
+          readAsset: async (hash) => {
+            const bytes = await getAssetBytes(hash);
+            return bytes ? new Uint8Array(bytes) : null;
+          },
+        });
+        if (packaged.ok) {
+          downloadBoard({ ...packaged, filename });
+          return;
+        }
+        downloadRawJson(rev, filename);
+        setNotification({
+          message:
+            "Some image bytes were missing from browser storage; downloaded JSON backup without media.",
+          type: "warning",
+        });
+        return;
+      }
+
+      downloadRawJson(rev, filename);
     } catch {
-      setNotification({
-        message: "Failed to download snapshot",
-        type: "error",
-      });
+      try {
+        downloadRawJson(rev, filename);
+        setNotification({
+          message:
+            "Could not package media for this snapshot; downloaded raw JSON backup.",
+          type: "warning",
+        });
+      } catch {
+        setNotification({
+          message: "Failed to download snapshot",
+          type: "error",
+        });
+      }
     }
   };
 
@@ -332,64 +390,80 @@ export const VersionsPanel: React.FC<VersionsPanelProps> = ({
             role="list"
             data-testid="version-history-list"
           >
-            {revisions.map((rev) => (
-              <div
-                key={rev.id}
-                className="firo-version-history__item"
-                role="listitem"
-                data-testid={`revision-item-${rev.id}`}
-              >
-                <div className="firo-version-history__item-info">
-                  <div className="firo-version-history__item-header">
-                    <span className="firo-version-history__item-time">
-                      {formatRelativeTime(rev.timestamp)}
-                    </span>
-                    {rev.label && (
-                      <span className="firo-version-history__item-label">
-                        {rev.label}
-                      </span>
-                    )}
-                  </div>
-                  <div className="firo-version-history__item-meta">
-                    <span className="firo-version-history__item-count">
-                      {rev.elementCount}{" "}
-                      {rev.elementCount === 1 ? "element" : "elements"}
-                    </span>
-                    <span className="firo-version-history__item-dot">•</span>
-                    <span className="firo-version-history__item-date">
-                      {new Date(rev.timestamp).toLocaleString()}
-                    </span>
-                  </div>
-                </div>
+            {revisions.map((rev) => {
+              const counts = getRevisionCounts(rev);
+              const isAllTombstoned = counts.live === 0 && counts.deleted > 0;
+              const countLabel =
+                counts.deleted > 0
+                  ? `${counts.live} live (${counts.deleted} deleted)`
+                  : `${counts.live} ${
+                      counts.live === 1 ? "element" : "elements"
+                    }`;
 
-                <div className="firo-version-history__item-actions">
-                  {mayRestore && (
+              return (
+                <div
+                  key={rev.id}
+                  className={`firo-version-history__item${
+                    counts.live === 0
+                      ? " firo-version-history__item--empty"
+                      : ""
+                  }`}
+                  role="listitem"
+                  data-testid={`revision-item-${rev.id}`}
+                >
+                  <div className="firo-version-history__item-info">
+                    <div className="firo-version-history__item-header">
+                      <span className="firo-version-history__item-time">
+                        {formatRelativeTime(rev.timestamp)}
+                      </span>
+                      {rev.label && (
+                        <span className="firo-version-history__item-label">
+                          {rev.label}
+                        </span>
+                      )}
+                    </div>
+                    <div className="firo-version-history__item-meta">
+                      <span className="firo-version-history__item-count">
+                        {countLabel}
+                      </span>
+                      <span className="firo-version-history__item-dot">•</span>
+                      <span className="firo-version-history__item-date">
+                        {new Date(rev.timestamp).toLocaleString()}
+                      </span>
+                    </div>
+                  </div>
+
+                  <div className="firo-version-history__item-actions">
+                    {mayRestore && (
+                      <button
+                        type="button"
+                        className="firo-version-history__action-btn firo-version-history__action-btn--restore"
+                        onClick={() => void handleRestore(rev, isAllTombstoned)}
+                        disabled={restoringId === rev.id}
+                      >
+                        <RestoreIcon size={14} />
+                        <span>
+                          {restoringId === rev.id
+                            ? "Restoring..."
+                            : isAllTombstoned
+                            ? "Recover deleted elements"
+                            : "Restore this version"}
+                        </span>
+                      </button>
+                    )}
                     <button
                       type="button"
-                      className="firo-version-history__action-btn firo-version-history__action-btn--restore"
-                      onClick={() => handleRestore(rev)}
-                      disabled={restoringId === rev.id}
+                      className="firo-version-history__action-btn firo-version-history__action-btn--download"
+                      onClick={() => void handleDownload(rev)}
+                      title="Download snapshot archive"
                     >
-                      <RestoreIcon size={14} />
-                      <span>
-                        {restoringId === rev.id
-                          ? "Restoring..."
-                          : "Restore this version"}
-                      </span>
+                      <DownloadIcon size={14} />
+                      <span>Download snapshot</span>
                     </button>
-                  )}
-                  <button
-                    type="button"
-                    className="firo-version-history__action-btn firo-version-history__action-btn--download"
-                    onClick={() => handleDownload(rev)}
-                    title="Download snapshot JSON"
-                  >
-                    <DownloadIcon size={14} />
-                    <span>Download snapshot</span>
-                  </button>
+                  </div>
                 </div>
-              </div>
-            ))}
+              );
+            })}
           </div>
         )}
       </div>

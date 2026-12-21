@@ -345,21 +345,32 @@ describe("boardRestored", () => {
     expect(first).toEqual({ status: "restored", elements: 3 });
   });
 
-  it("warns on a failed restore and passes the failure through", async () => {
+  it("warns on a failed restore, sets failure state, and notifies subscribers", async () => {
     h.restoreBoard.mockResolvedValue({
       status: "failed",
       detail: "corrupt payload",
     });
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
-    const { boardRestored } = await importBoard();
+    const {
+      boardRestored,
+      getLastRestoreFailure,
+      getRestoreState,
+      subscribeRestoreFailure,
+    } = await importBoard();
+    const seen: Array<string | null> = [];
+    const unsubscribe = subscribeRestoreFailure((detail) => seen.push(detail));
 
     const result = await boardRestored();
 
     expect(result).toEqual({ status: "failed", detail: "corrupt payload" });
+    expect(getRestoreState()).toBe("failed");
+    expect(getLastRestoreFailure()).toBe("corrupt payload");
+    expect(seen).toEqual([null, "corrupt payload"]);
     expect(warn).toHaveBeenCalledTimes(1);
     expect(warn).toHaveBeenCalledWith(
       expect.stringContaining("corrupt payload"),
     );
+    unsubscribe();
     warn.mockRestore();
   });
 
@@ -387,21 +398,51 @@ describe("autosave", () => {
     expect(debounced).toHaveBeenCalled();
   });
 
-  it("saves the document when the debounced save runs", async () => {
+  it("saves the document when the debounced save runs after restore", async () => {
     let run: (() => void) | undefined;
     h.debounce.mockImplementation((callback: () => void) => {
       run = callback;
       return vi.fn();
     });
-    const { boardDoc } = await importBoard();
+    const { boardDoc, boardRestored } = await importBoard();
     if (!run) {
       throw new Error("expected the autosave to be debounced at import");
     }
 
+    // Must not save before restore completes
+    run();
+    await tick();
+    expect(h.saveBoard).not.toHaveBeenCalled();
+
+    await boardRestored();
     run();
     await tick();
 
     expect(h.saveBoard).toHaveBeenCalledWith(boardDoc());
+  });
+
+  it("does not save when restore failed", async () => {
+    let run: (() => void) | undefined;
+    h.debounce.mockImplementation((callback: () => void) => {
+      run = callback;
+      return vi.fn();
+    });
+    h.restoreBoard.mockResolvedValue({
+      status: "failed",
+      detail: "transient error",
+    });
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const { boardRestored } = await importBoard();
+    if (!run) {
+      throw new Error("expected the autosave to be debounced at import");
+    }
+
+    await boardRestored();
+    run();
+    await tick();
+
+    expect(h.saveBoard).not.toHaveBeenCalled();
+    warn.mockRestore();
   });
 
   it("warns when the save fails, but only when there is a detail to say", async () => {
@@ -410,10 +451,11 @@ describe("autosave", () => {
       run = callback;
       return vi.fn();
     });
-    await importBoard();
+    const { boardRestored } = await importBoard();
     if (!run) {
       throw new Error("expected the autosave to be debounced at import");
     }
+    await boardRestored();
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
 
     h.saveBoard.mockResolvedValueOnce({ ok: false, reason: "failed" });
@@ -437,11 +479,32 @@ describe("autosave", () => {
 });
 
 describe("flush on hide", () => {
-  it("saves on pagehide and on a hidden visibilitychange, not on visible", async () => {
-    const { boardDoc } = await importBoard();
+  it("does not flush before restore completes or without a local edit", async () => {
+    const { boardDoc, boardRestored } = await importBoard();
     const doc = boardDoc();
     const savesFor = () =>
       h.saveBoard.mock.calls.filter(([argument]) => argument === doc).length;
+
+    // Before restore completes: must never overwrite stored bytes with empty doc
+    window.dispatchEvent(new Event("pagehide"));
+    setVisibility("hidden");
+    document.dispatchEvent(new Event("visibilitychange"));
+    expect(savesFor()).toBe(0);
+
+    // After restore completes, still no local edit: must not flush needlessly
+    await boardRestored();
+    window.dispatchEvent(new Event("pagehide"));
+    expect(savesFor()).toBe(0);
+  });
+
+  it("saves on pagehide and on a hidden visibilitychange after a local edit, not on visible", async () => {
+    const { boardDoc, boardRestored } = await importBoard();
+    const doc = boardDoc();
+    const savesFor = () =>
+      h.saveBoard.mock.calls.filter(([argument]) => argument === doc).length;
+
+    await boardRestored();
+    doc.commit([{ kind: "createElement", element: noteA() }]);
 
     window.dispatchEvent(new Event("pagehide"));
     expect(savesFor()).toBe(1);

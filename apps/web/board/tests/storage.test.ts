@@ -19,6 +19,7 @@ import {
   clearSavedBoard,
   debounce,
   getBoardRevisions,
+  getRevisionCounts,
   getSaveStatus,
   getStorageEstimate,
   hasSavedBoard,
@@ -700,5 +701,207 @@ describe("rolling revision history", () => {
     const revisions = await getBoardRevisions();
     expect(revisions).toHaveLength(1);
     expect(revisions[0].elementCount).toBe(3);
+  });
+
+  it("saves a Before clear safety snapshot when overwriting a populated board with an empty doc", async () => {
+    const doc = board();
+    seed(doc, 3);
+    await saveBoard(doc);
+
+    const empty = board();
+    expect(ok(await saveBoard(empty))).toBe(true);
+
+    const revisions = await getBoardRevisions();
+    const safety = revisions.find((r) => r.label === "Before clear");
+    expect(safety).toBeDefined();
+    expect(safety?.elementCount).toBe(3);
+  });
+
+  it("preserves the last non-empty snapshot when more than 10 empty snapshots are added", async () => {
+    const nonEmpty = board();
+    seed(nonEmpty, 2);
+    const saved = await saveBoardRevision(nonEmpty, undefined, "Good state");
+    expect(saved).not.toBeNull();
+
+    const empty = board();
+    for (let i = 0; i < 12; i++) {
+      await saveBoardRevision(empty, undefined, `Empty ${i}`);
+    }
+
+    const revisions = await getBoardRevisions();
+    expect(revisions).toHaveLength(10);
+    expect(revisions.some((r) => r.id === saved!.id)).toBe(true);
+  });
+
+  it("restores a revision atomically in a single update event without an intermediate empty state", async () => {
+    const doc = board();
+    seed(doc, 2);
+    const rev = await saveBoardRevision(doc);
+    expect(rev).not.toBeNull();
+
+    const target = board();
+    target.commit([{ kind: "createElement", element: note("existing") }]);
+
+    const observedCounts: number[] = [];
+    target.onUpdate(() => {
+      observedCounts.push(target.read().elements.length);
+    });
+
+    const result = await restoreBoardRevision(target, rev!.id);
+    expect(result).toEqual({ status: "restored", elements: 2 });
+    expect(observedCounts).toEqual([2]);
+  });
+
+  it("leaves the live document untouched when a revision payload is corrupt", async () => {
+    const doc = board();
+    seed(doc, 2);
+    const { set } = await import("idb-keyval");
+    await set(
+      snapshotsKey("default"),
+      [
+        {
+          id: "rev_bad",
+          timestamp: Date.now(),
+          elementCount: 2,
+          payload: "{not valid json",
+        },
+      ],
+      boardStore,
+    );
+
+    const result = await restoreBoardRevision(doc, "rev_bad");
+    expect(result.status).toBe("failed");
+    expect(doc.read().elements).toHaveLength(2);
+  });
+
+  it("returns failed and disarms autosave on a transient IndexedDB read error", async () => {
+    const doc = board();
+    seed(doc, 2);
+    await saveBoard(doc);
+    const before = await stored();
+
+    const { IDBObjectStore } = globalThis;
+    const origGet = IDBObjectStore.prototype.get;
+    IDBObjectStore.prototype.get = function failingGet() {
+      throw new Error("IDB lock timeout");
+    };
+    try {
+      const target = board();
+      const restored = await restoreBoard(target);
+      expect(restored).toEqual({
+        status: "failed",
+        detail: "IDB lock timeout",
+      });
+    } finally {
+      IDBObjectStore.prototype.get = origGet;
+    }
+
+    const empty = board();
+    const saved = await saveBoard(empty);
+    expect(saved.ok).toBe(false);
+    expect(await stored()).toEqual(before);
+  });
+
+  it("restores the oldest revision in a full 10-item list without self-evicting it", async () => {
+    const oldestDoc = board();
+    seed(oldestDoc, 5);
+    const oldest = await saveBoardRevision(oldestDoc, undefined, "Oldest");
+    expect(oldest).not.toBeNull();
+
+    for (let i = 1; i < 10; i++) {
+      const next = board();
+      seed(next, 1);
+      await saveBoardRevision(next, undefined, `Rev ${i}`);
+    }
+
+    const current = board();
+    seed(current, 3);
+    const res = await restoreBoardRevision(current, oldest!.id, undefined, {
+      saveBeforeRestore: true,
+    });
+    expect(res).toEqual({ status: "restored", elements: 5 });
+    expect(current.read().elements).toHaveLength(5);
+
+    const after = await getBoardRevisions();
+    expect(after).toHaveLength(10);
+    expect(after.some((r) => r.label === "Before restore")).toBe(true);
+  });
+
+  it("saves a Before clear safety snapshot when all elements are tombstoned", async () => {
+    const doc = board();
+    seed(doc, 3);
+    await saveBoard(doc);
+
+    doc.commit([{ kind: "deleteElements", ids: ["n0", "n1", "n2"] }]);
+    expect(ok(await saveBoard(doc))).toBe(true);
+
+    const revisions = await getBoardRevisions();
+    const safety = revisions.find((r) => r.label === "Before clear");
+    expect(safety).toBeDefined();
+    expect(getRevisionCounts(safety!)).toEqual({
+      total: 3,
+      live: 3,
+      deleted: 0,
+    });
+  });
+
+  it("prefers evicting all-tombstoned snapshots over the last live snapshot", async () => {
+    const liveDoc = board();
+    seed(liveDoc, 2);
+    const liveRev = await saveBoardRevision(liveDoc, undefined, "Live");
+    expect(liveRev).not.toBeNull();
+
+    const deadDoc = board();
+    seed(deadDoc, 2);
+    deadDoc.commit([{ kind: "deleteElements", ids: ["n0", "n1"] }]);
+    for (let i = 0; i < 12; i++) {
+      await saveBoardRevision(deadDoc, undefined, `Dead ${i}`);
+    }
+
+    const revisions = await getBoardRevisions();
+    expect(revisions).toHaveLength(10);
+    expect(revisions.some((r) => r.id === liveRev!.id)).toBe(true);
+  });
+
+  it("computes live and deleted counts for legacy snapshots without liveElementCount", async () => {
+    const doc = board();
+    seed(doc, 3);
+    doc.commit([{ kind: "deleteElements", ids: ["n0", "n1"] }]);
+    const saved = await saveBoardRevision(doc);
+    const legacy = {
+      id: saved!.id,
+      timestamp: saved!.timestamp,
+      elementCount: 3,
+      payload: saved!.payload,
+    };
+
+    expect(getRevisionCounts(legacy)).toEqual({
+      total: 3,
+      live: 1,
+      deleted: 2,
+    });
+  });
+
+  it("resurrects tombstoned elements when resurrectDeleted is true", async () => {
+    const doc = board();
+    seed(doc, 3);
+    doc.commit([{ kind: "deleteElements", ids: ["n0", "n1", "n2"] }]);
+    const rev = await saveBoardRevision(doc, undefined, "All deleted");
+
+    const target = board();
+    const res = await restoreBoardRevision(target, rev!.id, undefined, {
+      resurrectDeleted: true,
+    });
+    expect(res).toEqual({ status: "restored", elements: 3 });
+    expect(target.read().elements.every((el) => el.isDeleted === false)).toBe(
+      true,
+    );
+
+    const reloaded = board();
+    await restoreBoard(reloaded);
+    expect(reloaded.read().elements).toHaveLength(3);
+    expect(reloaded.read().elements.every((el) => el.isDeleted === false)).toBe(
+      true,
+    );
   });
 });
