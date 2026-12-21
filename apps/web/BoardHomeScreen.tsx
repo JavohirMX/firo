@@ -388,7 +388,7 @@ export const BoardHomeScreen: React.FC = () => {
           elements,
           appState: {
             exportBackground: true,
-            viewBackgroundColor: "#e4e7ec",
+            viewBackgroundColor: "#f0f1f4",
             name: boardName,
           } as any,
           files: {},

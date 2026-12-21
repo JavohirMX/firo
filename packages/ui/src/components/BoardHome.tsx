@@ -197,7 +197,40 @@ export interface BoardHomeProps {
   onEmptyTrash?: () => void;
 }
 
-export interface BoardCardProps {
+export const isValidThumbnailSrc = (src?: string): src is string => {
+  if (typeof src !== "string" || !src.startsWith("data:image/")) {
+    return false;
+  }
+  const commaIndex = src.indexOf(",");
+  return commaIndex !== -1 && commaIndex < src.length - 1;
+};
+
+const BoardThumbnail: React.FC<{
+  src?: string;
+  className?: string;
+  iconSize: number;
+}> = ({ src, className, iconSize }) => {
+  const [failed, setFailed] = React.useState(false);
+
+  React.useEffect(() => {
+    setFailed(false);
+  }, [src]);
+
+  if (!isValidThumbnailSrc(src) || failed) {
+    return <BoardsIcon size={iconSize} />;
+  }
+
+  return (
+    <img
+      className={className}
+      src={src}
+      alt=""
+      onError={() => setFailed(true)}
+    />
+  );
+};
+
+interface BoardCardProps {
   board: BoardCardData;
   folders?: BoardFolderData[];
   onOpen?: (id: string) => void;
@@ -328,15 +361,11 @@ export const BoardCard: React.FC<BoardCardProps> = ({
           className="firo-board-card__thumb"
           style={board.color ? { backgroundColor: board.color } : undefined}
         >
-          {board.thumbnail ? (
-            <img
-              className="firo-board-card__thumb-image"
-              src={board.thumbnail}
-              alt=""
-            />
-          ) : (
-            <BoardsIcon size={28} />
-          )}
+          <BoardThumbnail
+            src={board.thumbnail}
+            className="firo-board-card__thumb-image"
+            iconSize={28}
+          />
         </span>
       </button>
 
@@ -1551,11 +1580,10 @@ export const BoardHome: React.FC<BoardHomeProps> = ({
                         <td className="firo-board-table__td firo-board-table__td--name">
                           <div className="firo-board-table__name-cell">
                             <span className="firo-board-table__thumb">
-                              {board.thumbnail ? (
-                                <img src={board.thumbnail} alt="" />
-                              ) : (
-                                <BoardsIcon size={16} />
-                              )}
+                              <BoardThumbnail
+                                src={board.thumbnail}
+                                iconSize={16}
+                              />
                             </span>
                             {renamingBoardId === board.id ? (
                               <input

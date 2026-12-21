@@ -9,8 +9,11 @@
 
 .firo-board-home {
   display: flex;
-  min-height: 100vh;
+  height: 100vh;
+  height: 100dvh;
+  min-height: 0;
   width: 100%;
+  overflow: hidden;
   box-sizing: border-box;
   background-color: var(--firo-color-surface);
   color: var(--firo-color-text);
@@ -21,6 +24,7 @@
   &__main {
     flex: 1 1 auto;
     min-width: 0;
+    min-height: 0;
     padding: var(--firo-space-xl) var(--firo-space-xxl);
     overflow-y: auto;
   }

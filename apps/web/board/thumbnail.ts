@@ -107,7 +107,20 @@ export const captureBoardThumbnail = async (
     },
     files,
   });
-  return canvas?.toDataURL("image/png");
+  if (!canvas || canvas.width === 0 || canvas.height === 0) {
+    return undefined;
+  }
+  const dataUrl = canvas.toDataURL("image/png");
+  // Empty or oversized canvases return "data:," which is truthy but broken in <img>.
+  const commaIndex = dataUrl.indexOf(",");
+  if (
+    !dataUrl.startsWith("data:image/") ||
+    commaIndex === -1 ||
+    commaIndex === dataUrl.length - 1
+  ) {
+    return undefined;
+  }
+  return dataUrl;
 };
 
 /** Run the pending capture now, if there is one; the debounce and tests use it. */
