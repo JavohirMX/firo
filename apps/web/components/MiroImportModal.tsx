@@ -64,6 +64,7 @@ export const MiroImportModal: React.FC<MiroImportModalProps> = ({
   onOpenNew,
 }) => {
   const [copiedCmd, setCopiedCmd] = useState(false);
+  const [copiedBookmarklet, setCopiedBookmarklet] = useState(false);
   const [pastedJson, setPastedJson] = useState("");
   const [allowHeuristic, setAllowHeuristic] = useState(false);
   const [isDraggingJson, setIsDraggingJson] = useState(false);
@@ -121,6 +122,13 @@ export const MiroImportModal: React.FC<MiroImportModalProps> = ({
     window.addEventListener("keydown", handleKeyDown);
     return () => window.removeEventListener("keydown", handleKeyDown);
   }, [isOpen, onClose]);
+
+  const bookmarkletRef = useCallback((el: HTMLAnchorElement | null) => {
+    if (el) {
+      // Bypass React 19's javascript: URL sanitization on JSX href props.
+      el.setAttribute("href", MIRO_COMPANION_BOOKMARKLET_URL);
+    }
+  }, []);
 
   if (!isOpen) {
     return null;
@@ -182,6 +190,24 @@ export const MiroImportModal: React.FC<MiroImportModalProps> = ({
       );
     } finally {
       setIsProcessing(false);
+    }
+  };
+
+  const handleCopyBookmarkletUrl = () => {
+    if (navigator.clipboard?.writeText) {
+      void navigator.clipboard.writeText(MIRO_COMPANION_BOOKMARKLET_URL).then(
+        () => {
+          setCopiedBookmarklet(true);
+          setTimeout(() => setCopiedBookmarklet(false), 2500);
+        },
+        () => {
+          setErrorMsg(
+            "Could not copy bookmarklet URL to clipboard automatically.",
+          );
+        },
+      );
+    } else {
+      setErrorMsg("Clipboard is unavailable in this browser.");
     }
   };
 
@@ -297,22 +323,30 @@ export const MiroImportModal: React.FC<MiroImportModalProps> = ({
           the floating HUD before downloading again.
         </p>
         <div className="firo-miro-modal__bookmarklet-row">
+          {/* eslint-disable-next-line jsx-a11y/anchor-is-valid -- href is attached via bookmarkletRef to bypass React 19's javascript: URL sanitizer */}
           <a
-            href={MIRO_COMPANION_BOOKMARKLET_URL}
+            ref={bookmarkletRef}
             draggable={true}
             className="firo-miro-modal__bookmarklet-btn"
             title="Drag to your bookmarks bar"
             onClick={(e) => {
               e.preventDefault();
               setBookmarkletHint(
-                "Drag this button up to your bookmarks bar, then click it on your open Miro board tab.",
+                "Drag this button up to your bookmarks bar, or click Copy bookmarklet URL and paste it into a new bookmark.",
               );
             }}
           >
             Export to Firo
           </a>
+          <button
+            type="button"
+            className="firo-miro-modal__secondary-btn"
+            onClick={handleCopyBookmarkletUrl}
+          >
+            {copiedBookmarklet ? "Copied URL!" : "Copy bookmarklet URL"}
+          </button>
           <span className="firo-miro-modal__bookmarklet-hint">
-            &larr; Drag to bookmarks bar
+            Drag to bookmarks bar or copy URL
           </span>
         </div>
         {bookmarkletHint && (

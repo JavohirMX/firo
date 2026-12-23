@@ -22,12 +22,13 @@ it("ships a valid cross-browser IIFE with no top-level await or copy()", () => {
 
   // eslint-disable-next-line no-script-url
   expect(MIRO_COMPANION_BOOKMARKLET_URL.startsWith("javascript:")).toBe(true);
-  expect(
-    decodeURIComponent(
-      // eslint-disable-next-line no-script-url
-      MIRO_COMPANION_BOOKMARKLET_URL.slice("javascript:".length),
-    ),
-  ).toBe(MIRO_COMPANION_CONSOLE_FALLBACK);
+  const encodedBody = MIRO_COMPANION_BOOKMARKLET_URL.slice(
+    // eslint-disable-next-line no-script-url
+    "javascript:".length,
+  );
+  expect(encodedBody).not.toContain("#");
+  expect(MIRO_COMPANION_BOOKMARKLET_URL.length).toBeLessThan(11500);
+  expect(decodeURIComponent(encodedBody)).toBe(MIRO_COMPANION_CONSOLE_FALLBACK);
 });
 
 it("exports envelope with exportIndex, mediaSha256, and downloads JSON", async () => {
@@ -228,6 +229,91 @@ it("captures rendered Docs and Tables from DOM, strips scripts, deduplicates, an
     expect(second.capturedDocs[1].title).toBe("Added Later");
   } finally {
     fixture.remove();
+    URL.createObjectURL = origCreateObjectURL;
+    URL.revokeObjectURL = origRevokeObjectURL;
+  }
+});
+
+it("shows actionable HUD messages when miro SDK is unavailable", async () => {
+  // Off-Miro host
+  // eslint-disable-next-line no-new-func
+  const run = new Function("miro", "location", MIRO_COMPANION_CONSOLE_FALLBACK);
+  run(undefined, { hostname: "example.com" });
+  expect(document.getElementById("firo-miro-hud")?.textContent).toContain(
+    "Open a Miro board tab",
+  );
+
+  // On miro.com before SDK is ready
+  run(undefined, { hostname: "miro.com" });
+  expect(document.getElementById("firo-miro-hud")?.textContent).toContain(
+    "Miro board SDK isn't ready yet",
+  );
+});
+
+it("handles empty boards and missing clipboard gracefully", async () => {
+  // Empty board
+  // eslint-disable-next-line no-new-func
+  const run = new Function("miro", MIRO_COMPANION_CONSOLE_FALLBACK);
+  run({
+    board: {
+      getInfo: async () => ({ title: "Empty" }),
+      get: async () => [],
+    },
+  });
+
+  await vi.waitFor(() => {
+    expect(document.getElementById("firo-miro-hud")?.textContent).toContain(
+      "No items found on this board.",
+    );
+  });
+
+  // Missing clipboard on Copy JSON button
+  const origClipboard = navigator.clipboard;
+  const origCreateObjectURL = URL.createObjectURL;
+  const origRevokeObjectURL = URL.revokeObjectURL;
+  Object.defineProperty(navigator, "clipboard", {
+    value: undefined,
+    configurable: true,
+  });
+  URL.createObjectURL = vi.fn(() => "blob:test-copy");
+  URL.revokeObjectURL = vi.fn();
+  const clickSpy = vi
+    .spyOn(HTMLAnchorElement.prototype, "click")
+    .mockImplementation(() => {});
+
+  try {
+    run({
+      board: {
+        getInfo: async () => ({ title: "Clipboard Test" }),
+        get: async () => [
+          {
+            id: "n1",
+            type: "sticky_note",
+            toJSON: () => ({ id: "n1", type: "sticky_note" }),
+          },
+        ],
+      },
+    });
+
+    await vi.waitFor(() => {
+      expect(clickSpy).toHaveBeenCalledOnce();
+    });
+
+    const buttons = Array.from(
+      document.querySelectorAll("#firo-miro-hud button"),
+    ) as HTMLButtonElement[];
+    const copyBtn = buttons.find((b) => b.textContent === "Copy JSON");
+    expect(copyBtn).toBeDefined();
+    copyBtn!.click();
+
+    expect(document.getElementById("firo-miro-hud")?.textContent).toContain(
+      "Clipboard unavailable. Use Download .firo.json.",
+    );
+  } finally {
+    Object.defineProperty(navigator, "clipboard", {
+      value: origClipboard,
+      configurable: true,
+    });
     URL.createObjectURL = origCreateObjectURL;
     URL.revokeObjectURL = origRevokeObjectURL;
   }
