@@ -27,7 +27,7 @@ it("ships a valid cross-browser IIFE with no top-level await or copy()", () => {
     "javascript:".length,
   );
   expect(encodedBody).not.toContain("#");
-  expect(MIRO_COMPANION_BOOKMARKLET_URL.length).toBeLessThan(11500);
+  expect(MIRO_COMPANION_BOOKMARKLET_URL.length).toBeLessThan(12000);
   expect(decodeURIComponent(encodedBody)).toBe(MIRO_COMPANION_CONSOLE_FALLBACK);
 });
 
@@ -105,7 +105,7 @@ it("exports envelope with exportIndex, mediaSha256, and downloads JSON", async (
     expect(envelope.format).toBe("firo-miro-companion");
     expect(envelope.version).toBe(1);
     expect(envelope.boardTitle).toBe("My Test Board!");
-    expect(downloadedNames[0]).toBe("my-test-board.firo.json");
+    expect(downloadedNames[0]).toBe("My Test Board!.firo.json");
     expect(envelope.stats).toEqual({
       totalItems: 3,
       hashedMedia: 1,
@@ -314,6 +314,49 @@ it("handles empty boards and missing clipboard gracefully", async () => {
       value: origClipboard,
       configurable: true,
     });
+    URL.createObjectURL = origCreateObjectURL;
+    URL.revokeObjectURL = origRevokeObjectURL;
+  }
+});
+
+it("falls back to document.title when miro.board.getInfo() omits title and strips invalid filename chars", async () => {
+  const origTitle = document.title;
+  const origCreateObjectURL = URL.createObjectURL;
+  const origRevokeObjectURL = URL.revokeObjectURL;
+  document.title = 'Q1 Roadmap: v2/3 "Final" - Miro';
+  URL.createObjectURL = vi.fn(() => "blob:test-title");
+  URL.revokeObjectURL = vi.fn();
+
+  const downloadedNames: string[] = [];
+  const clickSpy = vi
+    .spyOn(HTMLAnchorElement.prototype, "click")
+    .mockImplementation(function (this: HTMLAnchorElement) {
+      downloadedNames.push(this.download);
+    });
+
+  try {
+    // eslint-disable-next-line no-new-func
+    const run = new Function("miro", MIRO_COMPANION_CONSOLE_FALLBACK);
+    run({
+      board: {
+        getInfo: async () => ({}),
+        get: async () => [
+          {
+            id: "n1",
+            type: "sticky_note",
+            toJSON: () => ({ id: "n1", type: "sticky_note" }),
+          },
+        ],
+      },
+    });
+
+    await vi.waitFor(() => {
+      expect(clickSpy).toHaveBeenCalledOnce();
+    });
+
+    expect(downloadedNames[0]).toBe("Q1 Roadmap v2 3 Final.firo.json");
+  } finally {
+    document.title = origTitle;
     URL.createObjectURL = origCreateObjectURL;
     URL.revokeObjectURL = origRevokeObjectURL;
   }
