@@ -11,6 +11,12 @@ export class ClientConnection {
   public user: UserRecord | null;
   public readonly shareToken: string | null;
   public readonly shareProof: string | null;
+  /*
+   * The signed-in session this socket was opened with, if any. Signing out
+   * revokes that session and the relay closes the sockets that carry it, so
+   * a signed-out browser cannot keep syncing a board.
+   */
+  public readonly sessionToken: string | null;
   public role: Role;
   private readonly storage: Storage;
   public isClosed: boolean = false;
@@ -29,6 +35,7 @@ export class ClientConnection {
     user: UserRecord | null;
     shareToken: string | null;
     shareProof: string | null;
+    sessionToken?: string | null;
     role: Role;
     storage: Storage;
   }) {
@@ -38,6 +45,7 @@ export class ClientConnection {
     this.user = options.user;
     this.shareToken = options.shareToken;
     this.shareProof = options.shareProof;
+    this.sessionToken = options.sessionToken ?? null;
     this.role = options.role;
     this.storage = options.storage;
   }

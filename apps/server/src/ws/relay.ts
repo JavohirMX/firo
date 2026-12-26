@@ -50,6 +50,11 @@ export class WebSocketRelay {
     // until it happened to send an update frame.
     this.storage.onShareRevoked((share) => this.disconnectShareClients(share));
 
+    // Signing out has the same shape: the session row is gone, so every
+    // socket opened with it must stop syncing rather than wait for the
+    // client to notice on its next request.
+    this.storage.onSessionRevoked((token) => this.disconnectSessionClients(token));
+
     if (options.server) {
       this.attachToServer(options.server);
     }
@@ -91,10 +96,19 @@ export class WebSocketRelay {
       return;
     }
 
-    const { boardId, user, shareToken, shareProof, role } = parsed;
+    const { boardId, user, shareToken, shareProof, sessionToken, role } =
+      parsed;
 
     this.wss.handleUpgrade(req, socket, head, (ws: WebSocket) => {
-      this.handleConnection(ws, boardId, user, shareToken, shareProof, role);
+      this.handleConnection(
+        ws,
+        boardId,
+        user,
+        shareToken,
+        shareProof,
+        role,
+        sessionToken,
+      );
     });
   }
 
@@ -105,6 +119,7 @@ export class WebSocketRelay {
     shareToken: string | null,
     shareProof: string | null,
     role: Role,
+    sessionToken: string | null = null,
   ): void {
     let room = this.rooms.get(boardId);
     if (!room) {
@@ -119,6 +134,7 @@ export class WebSocketRelay {
       user,
       shareToken,
       shareProof,
+      sessionToken,
       role,
       storage: this.storage,
     });
@@ -168,6 +184,7 @@ export class WebSocketRelay {
     user: UserRecord | null;
     shareToken: string | null;
     shareProof: string | null;
+    sessionToken: string | null;
     role: Role;
   } | null {
     try {
@@ -275,6 +292,7 @@ export class WebSocketRelay {
         user,
         shareToken,
         shareProof,
+        sessionToken,
         role,
       };
     } catch {
@@ -293,6 +311,25 @@ export class WebSocketRelay {
       for (const client of [...room.clients]) {
         if (client.shareToken === share.token) {
           client.close(4403, "Access revoked");
+          room.removeClient(client);
+        }
+      }
+    }
+    this.scheduleExpirySweep();
+  }
+
+  /**
+   * Disconnect every client that joined with this signed-in session. Signing
+   * out deletes the session row; without this the socket keeps its role and
+   * keeps syncing, so the browser stays inside a board it signed out of.
+   * Sockets that hold a different session (another device) or joined through
+   * a share link are left alone.
+   */
+  public disconnectSessionClients(sessionToken: string): void {
+    for (const room of this.rooms.values()) {
+      for (const client of [...room.clients]) {
+        if (client.sessionToken === sessionToken) {
+          client.close(4403, "Signed out");
           room.removeClient(client);
         }
       }
