@@ -227,8 +227,10 @@ describe("VersionsPanel (ADR-0035 section 3)", () => {
     });
 
     expect(screen.getByText("Milestone A")).not.toBeNull();
-    expect(screen.getByText("42 elements")).not.toBeNull();
-    expect(screen.getByText("15 elements")).not.toBeNull();
+    // The panel reports what the revision's payload actually holds, not the
+    // stale `elementCount` metadata: rev-1 carries one element and rev-2 none.
+    expect(screen.getByText("1 element")).not.toBeNull();
+    expect(screen.getByText("0 elements")).not.toBeNull();
   });
 
   it("displays offline sync status when disconnected", async () => {
