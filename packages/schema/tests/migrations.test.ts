@@ -386,16 +386,22 @@ describe("every registered type carries a contiguous migration chain", () => {
     // Ten types x one step is where a copy-paste would put ten subtly different
     // migrations in a chain nobody reads end to end. Identity, so the thing under
     // test is the one exported and documented.
+    // A type introduced later than a step does not carry that step: `linkcard`
+    // arrived in v5, so a v1 -> v2 step in its chain would be dead weight that
+    // `runElementMigrations` refuses to run anyway (`fromVersion <
+    // spec.introducedAt` throws). The shared-object requirement applies to the
+    // steps a type can actually meet.
     for (const type of registeredElementTypes()) {
-      expect(requireElementSpec(type).migrations).toContain(
+      const spec = requireElementSpec(type);
+      const shared = [
         V1_TO_V2_FACILITATION_FLAGS,
-      );
-      expect(requireElementSpec(type).migrations).toContain(
         V2_TO_V3_ELEMENT_TAGS,
-      );
-      expect(requireElementSpec(type).migrations).toContain(
         V3_TO_V4_DOC_BLOCKS,
-      );
+      ];
+      for (const step of shared) {
+        if (step.from < spec.introducedAt) continue;
+        expect(spec.migrations).toContain(step);
+      }
     }
   });
 });
