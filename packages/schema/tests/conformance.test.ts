@@ -651,10 +651,10 @@ describe("schema and renderer agree at runtime", () => {
     // forgotten `import "./x.js"` in `types/index.ts` is caught here rather than
     // surfacing later as an unknown type in a user's file.
     //
-    // The `+ 5` is the singleton modules: stickynote, freedraw, text, frame, image.
-    // The two family modules are counted from their own lists so a third shape or a
-    // fourth connector is picked up without editing this line.
-    expect(SHAPE_TYPES.length + LINEAR_TYPES.length + 5).toBe(
+    // The `+ 6` is the singleton modules: stickynote, freedraw, text, frame, image,
+    // linkcard. The two family modules are counted from their own lists so a third
+    // shape or a fourth connector is picked up without editing this line.
+    expect(SHAPE_TYPES.length + LINEAR_TYPES.length + 6).toBe(
       ELEMENT_TYPES.length,
     );
   });
