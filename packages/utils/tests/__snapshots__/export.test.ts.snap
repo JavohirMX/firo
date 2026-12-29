@@ -122,7 +122,7 @@ exports[`exportToSvg > with default arguments 1`] = `
   "textToolHover": null,
   "theme": "light",
   "toast": null,
-  "viewBackgroundColor": "#ffffff",
+  "viewBackgroundColor": "#f0f1f4",
   "viewModeEnabled": false,
   "zenModeEnabled": false,
   "zoom": {
