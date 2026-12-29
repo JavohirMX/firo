@@ -53,7 +53,9 @@ export class WebSocketRelay {
     // Signing out has the same shape: the session row is gone, so every
     // socket opened with it must stop syncing rather than wait for the
     // client to notice on its next request.
-    this.storage.onSessionRevoked((token) => this.disconnectSessionClients(token));
+    this.storage.onSessionRevoked((token) =>
+      this.disconnectSessionClients(token),
+    );
 
     if (options.server) {
       this.attachToServer(options.server);
