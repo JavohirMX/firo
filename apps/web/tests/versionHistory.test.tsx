@@ -277,18 +277,22 @@ describe("VersionsPanel (ADR-0035 section 3)", () => {
     fireEvent.click(restoreButtons[0]);
 
     await waitFor(() => {
-      expect(restoreSpy).toHaveBeenCalledWith(testDoc, "rev-1", "test-board");
+      // The safety snapshot is taken *inside* restoreBoardRevision now, after it
+      // has located and validated the target revision - saving from the panel
+      // first evicted the revision being restored when the window was full.
+      expect(restoreSpy).toHaveBeenCalledWith(
+        testDoc,
+        "rev-1",
+        "test-board",
+        { saveBeforeRestore: true, resurrectDeleted: false },
+      );
       expect(onRestoreMock).toHaveBeenCalledTimes(1);
     });
 
-    // The safety snapshot parks the current state BEFORE the restore runs,
-    // so the action is undoable through the same list.
-    expect(saveSpy).toHaveBeenCalledWith(
-      testDoc,
-      "test-board",
-      "Before restore",
-    );
-    expect(callOrder).toEqual(["save:Before restore", "restore"]);
+    // The panel must not park a revision itself; that is what made the oldest
+    // revision in a full window unrestorable.
+    expect(saveSpy).not.toHaveBeenCalled();
+    expect(callOrder).toEqual(["restore"]);
 
     expect(screen.getByText(/Successfully restored version/)).not.toBeNull();
   });
