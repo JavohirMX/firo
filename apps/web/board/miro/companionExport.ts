@@ -53,7 +53,7 @@ const buildCompanionExporterBody = (): string =>
     `var hashed=0,failed=0,done=0,total=mIdx.length,cur=0;`,
     `function upd(){status.textContent=total?"Hashing media "+done+" / "+total+(failed?" ("+failed+" failed)":""):"Preparing export ("+items.length+" items)...";bar.style.width=(total?Math.round(done*100/total):100)+"%";}`,
     `upd();`,
-    `async function worker(){while(!cancelled){var p=cur++;if(p>=total)return;var idx=mIdx[p],it=items[idx],r=recs[idx];try{var f=await it.getFile();if(f&&typeof f.arrayBuffer==="function"){var ab=await f.arrayBuffer();r.mediaSha256=toHex(await crypto.subtle.digest("SHA-256",ab));r.mediaSize=ab.byteLength;if(f.type)r.mediaMime=String(f.type);hashed++;}else{failed++;r.mediaError="empty-file";}}catch(err){failed++;r.mediaError=String(err&&err.message?err.message:err);}done++;upd();}}`,
+    `async function worker(){while(!cancelled){var p=cur++;if(p>=total)return;var idx=mIdx[p],it=items[idx],r=recs[idx];try{var f=await it.getFile();if(f&&typeof f.arrayBuffer==="function"){var ab=await f.arrayBuffer();r.mediaSha256=toHex(await crypto.subtle.digest("SHA-256",new Uint8Array(ab)));r.mediaSize=ab.byteLength;if(f.type)r.mediaMime=String(f.type);hashed++;}else{failed++;r.mediaError="empty-file";}}catch(err){failed++;r.mediaError=String(err&&err.message?err.message:err);}done++;upd();}}`,
     `for(var ws=[],w=0,conc=Math.min(6,total||1);w<conc;w++)ws.push(worker());`,
     `await Promise.all(ws);if(cancelled)return;`,
     `scanDocs();scanTables();`,
