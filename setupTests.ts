@@ -16,6 +16,21 @@ import {
 
 Object.assign(globalThis, testPolyfills);
 PolyfillLocalStorage();
+// jsdom does not implement WebCrypto. The Miro companion export hashes media
+// with `crypto.subtle.digest("SHA-256", ...)` inside the page, which every real
+// browser provides on a secure context - so the test environment has to provide
+// it too. Without this, media hashing silently counts as "failed" on any Node
+// whose jsdom global has no `subtle` (CI's Node 20), and the export test fails
+// only in the full suite while passing on a newer local Node.
+if (!globalThis.crypto?.subtle) {
+  // eslint-disable-next-line @typescript-eslint/no-require-imports
+  const { webcrypto } = require("node:crypto") as typeof import("node:crypto");
+  Object.defineProperty(globalThis, "crypto", {
+    value: webcrypto,
+    configurable: true,
+    writable: true,
+  });
+}
 
 // By default testing-library dumps the entire serialized DOM into the error
 // message whenever a `waitFor`/`getBy*` fails, which floods the test output
