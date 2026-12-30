@@ -399,7 +399,9 @@ describe("every registered type carries a contiguous migration chain", () => {
         V3_TO_V4_DOC_BLOCKS,
       ];
       for (const step of shared) {
-        if (step.from < spec.introducedAt) continue;
+        if (step.from < spec.introducedAt) {
+          continue;
+        }
         expect(spec.migrations).toContain(step);
       }
     }

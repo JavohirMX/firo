@@ -1,19 +1,6 @@
 import "fake-indexeddb/auto";
 import React from "react";
 import { describe, expect, it, vi, beforeEach } from "vitest";
-// `restoreBoardRevision` checks the session role again *after* awaiting the
-// revision read, and a namespace spy cannot intercept a module's own internal
-// call to a dependency it imports (idb-keyval's exports are not configurable
-// either). So the read is routed through this switch, which delegates to the
-// real implementation unless a test wants to hold it open.
-const idbGet = vi.hoisted(() => ({ override: null as null | ((key: unknown) => Promise<unknown>) }));
-vi.mock("idb-keyval", async (importOriginal) => {
-  const actual = await importOriginal<typeof import("idb-keyval")>();
-  return {
-    ...actual,
-    get: (key: unknown) => (idbGet.override ? idbGet.override(key) : actual.get(key as never)),
-  };
-});
 
 import {
   render,
@@ -33,6 +20,22 @@ import {
   formatRelativeTime,
 } from "../components/VersionsPanel";
 import * as storageModule from "../board/storage";
+// `restoreBoardRevision` checks the session role again *after* awaiting the
+// revision read, and a namespace spy cannot intercept a module's own internal
+// call to a dependency it imports (idb-keyval's exports are not configurable
+// either). So the read is routed through this switch, which delegates to the
+// real implementation unless a test wants to hold it open.
+const idbGet = vi.hoisted(() => ({
+  override: null as null | ((key: unknown) => Promise<unknown>),
+}));
+vi.mock("idb-keyval", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("idb-keyval")>();
+  return {
+    ...actual,
+    get: (key: unknown) =>
+      idbGet.override ? idbGet.override(key) : actual.get(key as never),
+  };
+});
 
 let mockSaveStatusListener: ((status: string) => void) | null = null;
 let currentMockSaveStatus = "idle";
@@ -294,12 +297,10 @@ describe("VersionsPanel (ADR-0035 section 3)", () => {
       // The safety snapshot is taken *inside* restoreBoardRevision now, after it
       // has located and validated the target revision - saving from the panel
       // first evicted the revision being restored when the window was full.
-      expect(restoreSpy).toHaveBeenCalledWith(
-        testDoc,
-        "rev-1",
-        "test-board",
-        { saveBeforeRestore: true, resurrectDeleted: false },
-      );
+      expect(restoreSpy).toHaveBeenCalledWith(testDoc, "rev-1", "test-board", {
+        saveBeforeRestore: true,
+        resurrectDeleted: false,
+      });
       expect(onRestoreMock).toHaveBeenCalledTimes(1);
     });
 
@@ -356,7 +357,10 @@ describe("VersionsPanel (ADR-0035 section 3)", () => {
       { saveBeforeRestore: true },
     );
 
-    expect(res).toEqual({ status: "failed", detail: "This board is read-only" });
+    expect(res).toEqual({
+      status: "failed",
+      detail: "This board is read-only",
+    });
     idbGet.override = null;
     setSessionShareRole(null);
   });
