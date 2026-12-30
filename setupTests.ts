@@ -32,7 +32,6 @@ if (!globalThis.crypto?.subtle) {
   });
 }
 
-
 // By default testing-library dumps the entire serialized DOM into the error
 // message whenever a `waitFor`/`getBy*` fails, which floods the test output
 // (often hundreds of lines of HTML per failure). Strip it out unless
