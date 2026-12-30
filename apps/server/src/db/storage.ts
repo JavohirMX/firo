@@ -15,6 +15,7 @@ import {
 export class Storage {
   public readonly db: Database.Database;
   private readonly shareRevokedListeners: ((share: ShareRecord) => void)[] = [];
+  private readonly sessionRevokedListeners: ((token: string) => void)[] = [];
 
   constructor(dbOrPath: Database.Database | string) {
     if (typeof dbOrPath === "string") {
@@ -144,7 +145,23 @@ export class Storage {
 
   public deleteSession(token: string): void {
     const stmt = this.db.prepare("DELETE FROM sessions WHERE id = ?");
-    stmt.run(token);
+    const { changes } = stmt.run(token);
+    // Signing out must also cut the live sockets opened with that session;
+    // listeners close them (see WebSocketRelay). Notifying only on a real
+    // delete keeps a repeat sign-out from re-broadcasting the event.
+    if (changes > 0) {
+      for (const listener of this.sessionRevokedListeners) {
+        try {
+          listener(token);
+        } catch {
+          // A listener failure must not break the sign-out path.
+        }
+      }
+    }
+  }
+
+  public onSessionRevoked(listener: (token: string) => void): void {
+    this.sessionRevokedListeners.push(listener);
   }
 
   /** Deletes expired sessions and returns how many were removed. */

@@ -1,6 +1,7 @@
 import "fake-indexeddb/auto";
 import React from "react";
 import { describe, expect, it, vi, beforeEach } from "vitest";
+
 import {
   render,
   screen,
@@ -19,6 +20,22 @@ import {
   formatRelativeTime,
 } from "../components/VersionsPanel";
 import * as storageModule from "../board/storage";
+// `restoreBoardRevision` checks the session role again *after* awaiting the
+// revision read, and a namespace spy cannot intercept a module's own internal
+// call to a dependency it imports (idb-keyval's exports are not configurable
+// either). So the read is routed through this switch, which delegates to the
+// real implementation unless a test wants to hold it open.
+const idbGet = vi.hoisted(() => ({
+  override: null as null | ((key: unknown) => Promise<unknown>),
+}));
+vi.mock("idb-keyval", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("idb-keyval")>();
+  return {
+    ...actual,
+    get: (key: unknown) =>
+      idbGet.override ? idbGet.override(key) : actual.get(key as never),
+  };
+});
 
 let mockSaveStatusListener: ((status: string) => void) | null = null;
 let currentMockSaveStatus = "idle";
@@ -227,8 +244,10 @@ describe("VersionsPanel (ADR-0035 section 3)", () => {
     });
 
     expect(screen.getByText("Milestone A")).not.toBeNull();
-    expect(screen.getByText("42 elements")).not.toBeNull();
-    expect(screen.getByText("15 elements")).not.toBeNull();
+    // The panel reports what the revision's payload actually holds, not the
+    // stale `elementCount` metadata: rev-1 carries one element and rev-2 none.
+    expect(screen.getByText("1 element")).not.toBeNull();
+    expect(screen.getByText("0 elements")).not.toBeNull();
   });
 
   it("displays offline sync status when disconnected", async () => {
@@ -275,18 +294,20 @@ describe("VersionsPanel (ADR-0035 section 3)", () => {
     fireEvent.click(restoreButtons[0]);
 
     await waitFor(() => {
-      expect(restoreSpy).toHaveBeenCalledWith(testDoc, "rev-1", "test-board");
+      // The safety snapshot is taken *inside* restoreBoardRevision now, after it
+      // has located and validated the target revision - saving from the panel
+      // first evicted the revision being restored when the window was full.
+      expect(restoreSpy).toHaveBeenCalledWith(testDoc, "rev-1", "test-board", {
+        saveBeforeRestore: true,
+        resurrectDeleted: false,
+      });
       expect(onRestoreMock).toHaveBeenCalledTimes(1);
     });
 
-    // The safety snapshot parks the current state BEFORE the restore runs,
-    // so the action is undoable through the same list.
-    expect(saveSpy).toHaveBeenCalledWith(
-      testDoc,
-      "test-board",
-      "Before restore",
-    );
-    expect(callOrder).toEqual(["save:Before restore", "restore"]);
+    // The panel must not park a revision itself; that is what made the oldest
+    // revision in a full window unrestorable.
+    expect(saveSpy).not.toHaveBeenCalled();
+    expect(callOrder).toEqual(["restore"]);
 
     expect(screen.getByText(/Successfully restored version/)).not.toBeNull();
   });
@@ -314,34 +335,50 @@ describe("VersionsPanel (ADR-0035 section 3)", () => {
     setSessionShareRole(null);
   });
 
-  it.each(["live role", "role prop"])(
-    "refuses restore when %s changes during the safety snapshot",
-    async (change) => {
-      let finish!: (value: null) => void;
-      vi.spyOn(storageModule, "saveBoardRevision").mockImplementation(
-        () =>
-          new Promise((resolve) => {
-            finish = resolve;
-          }),
-      );
-      const restore = vi.spyOn(storageModule, "restoreBoardRevision");
-      const view = render(<VersionsPanel boardId="test-board" />);
-      await screen.findByTestId("revision-item-rev-1");
-      fireEvent.click(screen.getAllByText("Restore this version")[0]);
-      if (change === "live role") {
-        setSessionShareRole("commenter");
-      } else {
-        view.rerender(
-          <VersionsPanel boardId="test-board" readOnlyRole="viewer" />,
-        );
+  // The guard lives in restoreBoardRevision, not in the panel: it checks
+  // canDriveSession() before the revision read and again after it, and the
+  // comment on the second check says a role can change while IndexedDB is
+  // reading. `canDriveSession` reads the session share role, so these are
+  // storage-level tests that move that role, not panel tests that flip a prop.
+  it("refuses restore when the role is downgraded while the revision is being read", async () => {
+    const revisions = await storageModule.getBoardRevisions("test-board");
+    idbGet.override = async (key: unknown) => {
+      if (String(key).includes("snapshots")) {
+        setSessionShareRole("commenter"); // the role changes while the read is in flight
+        return revisions;
       }
-      await act(async () => {
-        finish(null);
-      });
-      expect(restore).not.toHaveBeenCalled();
-      setSessionShareRole(null);
-    },
-  );
+      return undefined;
+    };
+
+    const res = await storageModule.restoreBoardRevision(
+      createFiroDoc(),
+      "rev-1",
+      "test-board",
+      { saveBeforeRestore: true },
+    );
+
+    expect(res).toEqual({
+      status: "failed",
+      detail: "This board is read-only",
+    });
+    idbGet.override = null;
+    setSessionShareRole(null);
+  });
+
+  it("refuses restore at entry when the session cannot drive it", async () => {
+    setSessionShareRole("viewer");
+    const res = await storageModule.restoreBoardRevision(
+      createFiroDoc(),
+      "rev-1",
+      "test-board",
+      { saveBeforeRestore: true },
+    );
+    expect(res).toEqual({
+      status: "failed",
+      detail: "This board is read-only",
+    });
+    setSessionShareRole(null);
+  });
 
   it("handles downloading snapshot file", async () => {
     const createObjectURLMock = vi.fn().mockReturnValue("blob:fake-url");

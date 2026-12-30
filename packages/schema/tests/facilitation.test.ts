@@ -33,6 +33,7 @@ import {
   migrateElement,
   preservedFields,
   RepairLog,
+  requireElementSpec,
   serializeBoard,
 } from "@firo/schema";
 
@@ -95,9 +96,13 @@ const boardWith = (elements: readonly Record<string, unknown>[]) => ({
 
 describe("both flags are known to every element type", () => {
   test.each(ELEMENT_TYPES)("%s reads and rewrites both flags", (type) => {
+    // Stamped at the type's own introduction: `linkcard` arrived in v5, and
+    // migrating it from v1 throws UnknownElementTypeError by design.
+    const spec = requireElementSpec(type);
     const element = migrateElement(
       { ...rawFor(type), hiddenUntilRevealed: true, hideInPresentation: true },
       new RepairLog(),
+      spec.introducedAt,
     ).element;
 
     expect(element).toMatchObject({

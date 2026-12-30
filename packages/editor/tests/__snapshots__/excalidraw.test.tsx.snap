@@ -638,7 +638,7 @@ exports[`<Excalidraw/> > Test UIOptions prop > Test canvasActions > should rende
             class="color-picker__top-picks top-picks-dnd"
           >
             <button
-              class="color-picker__button top-picks-dnd__pick active has-outline"
+              class="color-picker__button top-picks-dnd__pick has-outline"
               data-testid="color-top-pick-#ffffff"
               data-top-pick-index="0"
               style="--swatch-color: #ffffff;"
@@ -709,7 +709,7 @@ exports[`<Excalidraw/> > Test UIOptions prop > Test canvasActions > should rende
             class="color-picker__button active-color properties-trigger has-outline"
             data-openpopup="canvasBackground"
             data-state="closed"
-            style="--swatch-color: #ffffff;"
+            style="--swatch-color: #f0f1f4;"
             title="Show background color picker"
             type="button"
           >
